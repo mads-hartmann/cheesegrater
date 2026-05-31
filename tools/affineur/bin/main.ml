@@ -28,9 +28,7 @@ let escape s =
     | c -> String.of_char c)
 ;;
 
-(* Current wall-clock time in UTC, formatted like "2026-05-31 14:03:07 UTC".
-   Rendered into the system section on every SSE tick, so a client watching the
-   stream sees it advance once per second — a visible heartbeat. *)
+(* Current wall-clock time in UTC, formatted like "2026-05-31 14:03:07 UTC". *)
 let utc_now () =
   let now = Time_ns.now () in
   Time_ns.to_string_iso8601_basic now ~zone:Time_float.Zone.utc
@@ -175,6 +173,95 @@ let style =
     .bright { color: var(--foreground); }
     .dim { color: var(--muted-foreground); }
 
+    .resource-stack {
+      display: grid;
+      gap: 1rem;
+    }
+    .resource-panel {
+      padding: 1rem 1.1rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background:
+        linear-gradient(180deg, rgba(112, 255, 166, 0.035), rgba(255, 255, 255, 0.012)),
+        rgba(0, 0, 0, 0.18);
+    }
+    .resource-heading {
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      color: var(--terminal-green);
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      text-shadow: 0 0 5px var(--secondary-foreground), 0 0 10px var(--secondary-foreground);
+    }
+    .resource-heading .stamp {
+      color: var(--muted-foreground);
+      font-size: 0.78rem;
+      font-weight: 400;
+      text-shadow: none;
+    }
+    .resource-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+      grid-template-areas:
+        "hardware usage"
+        "probes usage";
+      gap: 1rem;
+      margin-top: 0.85rem;
+    }
+    @media (max-width: 720px) {
+      .resource-grid {
+        grid-template-columns: 1fr;
+        grid-template-areas:
+          "hardware"
+          "usage"
+          "probes";
+      }
+    }
+    .hardware-panel { grid-area: hardware; }
+    .probes-panel { grid-area: probes; }
+    .usage-panel { grid-area: usage; }
+    .inventory-eyebrow {
+      color: var(--terminal-cyan);
+      font-size: 0.78rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .inventory-title {
+      margin-top: 0.45rem;
+      color: var(--foreground);
+      font-weight: 700;
+    }
+    .inventory-probe {
+      margin-top: 0.85rem;
+      padding-top: 0.65rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted-foreground);
+      overflow-wrap: anywhere;
+    }
+    .inventory-probe .label {
+      color: var(--terminal-amber);
+      font-size: 0.78rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .inventory-probe code {
+      display: block;
+      margin-top: 0.25rem;
+      color: var(--foreground);
+      font-family: inherit;
+      white-space: normal;
+    }
+    .usage-title {
+      color: var(--terminal-amber);
+      font-size: 0.78rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .usage-body { margin-top: 0.45rem; }
+
     .bar { white-space: pre; letter-spacing: -1px; }
     .bar .track-edge { color: var(--muted-foreground); }
     .bar .filled { color: var(--terminal-green); text-shadow: 0 0 5px var(--secondary-foreground), 0 0 10px var(--secondary-foreground); }
@@ -297,6 +384,18 @@ customElements.define("live-system", class extends HTMLElement {
   }
 });
 
+customElements.define("live-footer", class extends HTMLElement {
+  connectedCallback() {
+    const src = this.getAttribute("src");
+    if (!src) return;
+    this.es = new EventSource(src);
+    this.es.onmessage = (e) => { this.innerHTML = e.data; };
+  }
+  disconnectedCallback() {
+    if (this.es) this.es.close();
+  }
+});
+
 customElements.define("systemd-unit-info", class extends HTMLElement {
   connectedCallback() {
     const src = this.getAttribute("src");
@@ -381,11 +480,91 @@ let section_header title =
   sprintf {|<div class="section-header"><span>%s</span></div>|} (escape title)
 ;;
 
+type hardware_item =
+  { slot : string
+  ; title : string
+  ; probes : string list
+  }
+
+let cpu_hardware =
+  { slot = "cpu0"
+  ; title = "Intel Xeon X5690 @ 3.47 GHz, 6 cores / 12 threads"
+  ; probes =
+      [ "lscpu | sed -n 's/^Model name:[[:space:]]*//p; s/^CPU(s):[[:space:]]*//p; s/^Thread(s) per core:[[:space:]]*//p'"
+      ; "awk '/^cpu/ { print }' /proc/stat && sleep 0.2 && awk '/^cpu/ { print }' /proc/stat"
+      ; "grep -E '^(model name|processor)' /proc/cpuinfo"
+      ]
+  }
+;;
+
+let memory_hardware =
+  { slot = "dimm2-4"
+  ; title = "48 GB DDR3 ECC 1333MHz SDRAM"
+  ; probes =
+      [ "sudo dmidecode --type memory | sed -n '/Memory Device/,/^$/p' | grep -E 'Size:|Type:|Speed:|Locator:|Part Number:'"
+      ; "free -h"
+      ; "grep -E '^(MemTotal|MemAvailable):' /proc/meminfo"
+      ]
+  }
+;;
+
+let storage_hardware =
+  { slot = "nvme0n1"
+  ; title = "NVMe: Samsung SSD 970 EVO 500GB"
+  ; probes =
+      [ "lsblk -o NAME,MODEL,SIZE,TYPE,MOUNTPOINTS && nvme list"
+      ; "df -h -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs"
+      ]
+  }
+;;
+
 (* A shell prompt line: a cyan "$" followed by the dimmed command text. *)
 let prompt_line cmd =
   sprintf
     {|<div class="prompt"><span class="sigil">$ </span><span class="cmd">%s</span></div>|}
     (escape cmd)
+;;
+
+let render_hardware { slot; title; probes = _ } =
+  sprintf
+    {|<div class="hardware-panel">
+      <div class="inventory-eyebrow">%s</div>
+      <div class="inventory-title">%s</div>
+    </div>|}
+    (escape slot)
+    (escape title)
+;;
+
+let render_probes { slot = _; title = _; probes } =
+  let probe_lines =
+    probes
+    |> List.map ~f:prompt_line
+    |> String.concat
+  in
+  sprintf
+    {|<div class="probes-panel">
+      <div class="inventory-probe"><span class="label">probes</span>%s</div>
+    </div>|}
+    probe_lines
+;;
+
+let resource_panel ~heading ?stamp hardware ~usage =
+  sprintf
+    {|<section class="resource-panel">
+      <div class="resource-heading"><span>%s</span>%s</div>
+      <div class="resource-grid">%s</div>
+    </section>|}
+    (escape heading)
+    (match stamp with
+     | Some stamp -> sprintf {|<span class="stamp">%s</span>|} (escape stamp)
+     | None -> "")
+    (String.concat
+       [ render_hardware hardware
+       ; sprintf
+           {|<div class="usage-panel"><div class="usage-title">usage</div><div class="usage-body">%s</div></div>|}
+           usage
+       ; render_probes hardware
+       ])
 ;;
 
 let error_block msg = sprintf {|<div class="error">Error: %s</div>|} (escape msg)
@@ -530,11 +709,11 @@ let labeled_bar ~label ~percent =
 
 let render_system = function
   | Error msg -> error_block msg
-  | Ok { System.uptime
+  | Ok { System.uptime = _
        ; cpu_percent
        ; cpu_per_core
-       ; cpu_model
-       ; cpu_cores
+       ; cpu_model = _
+       ; cpu_cores = _
        ; memory
        ; disks
        } ->
@@ -549,26 +728,33 @@ let render_system = function
     in
     let { System.total; used; free; use_percent = mem_use_percent } = memory in
     String.concat
-      [ prompt_line "date -u"
-      ; sprintf {|<div class="output"><span class="bright">%s</span></div>|} (escape (utc_now ()))
-      ; prompt_line "uptime --pretty"
-      ; sprintf {|<div class="output"><span class="bright">%s</span></div>|} (escape uptime)
-      ; prompt_line "top -bn1 (press 1 for per-core)"
-      ; labeled_bar ~label:"CPU" ~percent:cpu_percent
-      ; per_core_bars
-      ; sprintf
-          {|<div class="output"><span class="dim">%s (%d cores)</span></div>|}
-          (escape cpu_model)
-          cpu_cores
-      ; prompt_line "free -h"
-      ; labeled_bar ~label:"MEM" ~percent:mem_use_percent
-      ; sprintf
-          {|<div class="output"><span class="dim">%s used / %s total · %s free</span></div>|}
-          (escape used)
-          (escape total)
-          (escape free)
-      ; prompt_line "df -h"
-      ; sprintf {|<div class="df-wrap"><table class="df">%s%s</table></div>|} df_header rows
+      [ {|<div class="resource-stack">|}
+      ; resource_panel
+          ~heading:"CPU"
+          cpu_hardware
+          ~usage:
+            (String.concat
+               [ labeled_bar ~label:"CPU" ~percent:cpu_percent
+               ; per_core_bars
+               ])
+      ; resource_panel
+          ~heading:"MEMORY"
+          memory_hardware
+          ~usage:
+            (String.concat
+               [ labeled_bar ~label:"MEM" ~percent:mem_use_percent
+               ; sprintf
+                   {|<div class="output"><span class="dim">%s used / %s total / %s free</span></div>|}
+                   (escape used)
+                   (escape total)
+                   (escape free)
+               ])
+      ; resource_panel
+          ~heading:"STORAGE"
+          storage_hardware
+          ~usage:
+            (sprintf {|<div class="df-wrap"><table class="df">%s%s</table></div>|} df_header rows)
+      ; {|</div>|}
       ]
 ;;
 
@@ -595,8 +781,21 @@ let render_commits = function
       ]
 ;;
 
-let footer =
-  {|<div class="footer"><span class="dim">[ </span><span class="name">cheesegrater</span><span class="dim"> :: home lab status :: </span><span class="name">nixos</span><span class="dim"> ]</span></div>|}
+let footer_fragment ?uptime () =
+  let status =
+    match uptime with
+    | Some uptime -> sprintf "%s :: %s" (utc_now ()) uptime
+    | None -> utc_now ()
+  in
+  sprintf
+    {|<div class="footer"><span class="dim">[ </span><span class="name">%s</span><span class="dim"> ]</span></div>|}
+    (escape status)
+;;
+
+let live_footer ?uptime () =
+  sprintf
+    {|<live-footer src="/events/footer">%s</live-footer>|}
+    (footer_fragment ?uptime ())
 ;;
 
 let handle_index (git : Git.t) (systemd : Systemd.t) (system : System.t) =
@@ -605,6 +804,11 @@ let handle_index (git : Git.t) (systemd : Systemd.t) (system : System.t) =
   let%bind services = systemd.services () in
   let%bind system_info = system.info () in
   let%bind commits = git.recent_commits () in
+  let uptime =
+    match system_info with
+    | Ok { System.uptime; _ } -> Some uptime
+    | Error _ -> None
+  in
   let main =
     String.concat
       [ {|<h1 class="title">cheesegrater</h1>|}
@@ -619,7 +823,7 @@ let handle_index (git : Git.t) (systemd : Systemd.t) (system : System.t) =
           (system_section system_info)
       ; section_header "RECENT COMMITS"
       ; render_commits commits
-      ; footer
+      ; live_footer ?uptime ()
       ]
   in
   html_response ~status:`OK (page_shell ~main)
@@ -646,16 +850,23 @@ let handle_service_page (systemd : Systemd.t) ~unit =
         ; sprintf
             {|<systemd-log-stream src="%s"><div class="log-lines"><div class="dim" data-log-placeholder>connecting to journal...</div></div></systemd-log-stream>|}
             (escape (event_path "logs" service.name))
-        ; footer
+        ; live_footer ()
         ]
     in
     html_response ~status:`OK (page_shell ~main)
 ;;
 
+let sse_headers =
+  Cohttp.Header.of_list
+    [ "content-type", "text/event-stream"
+    ; "cache-control", "no-cache"
+    ; "connection", "keep-alive"
+    ]
+;;
+
 (* Server-Sent Events stream of the system section. Every second we read the
    data source, render the section, and push it as one SSE message. The browser
-   swaps it into the <live-system> element, so the embedded UTC clock visibly
-   advances each second.
+   swaps it into the <live-system> element.
 
    The response body is a [Pipe] fed by a background loop. [Pipe.write_if_open]
    resolves only once the chunk is flushed, which paces the loop to the client:
@@ -663,13 +874,6 @@ let handle_service_page (systemd : Systemd.t) ~unit =
    bound. When the client disconnects the pipe closes, [is_closed] becomes true,
    and the loop exits, ending the per-connection work. *)
 let handle_events_system (system : System.t) =
-  let headers =
-    Cohttp.Header.of_list
-      [ "content-type", "text/event-stream"
-      ; "cache-control", "no-cache"
-      ; "connection", "keep-alive"
-      ]
-  in
   let reader, writer = Pipe.create () in
   (* Producer loop: runs detached from the response so the headers are sent
      immediately and frames stream as they are produced. *)
@@ -686,15 +890,30 @@ let handle_events_system (system : System.t) =
      in
      let%map () = loop () in
      Pipe.close writer);
-  Server.respond_with_pipe ~headers reader
+  Server.respond_with_pipe ~headers:sse_headers reader
 ;;
 
-let sse_headers =
-  Cohttp.Header.of_list
-    [ "content-type", "text/event-stream"
-    ; "cache-control", "no-cache"
-    ; "connection", "keep-alive"
-    ]
+let handle_events_footer (system : System.t) =
+  let reader, writer = Pipe.create () in
+  don't_wait_for
+    (let rec loop () =
+       if Pipe.is_closed writer
+       then return ()
+       else (
+         let%bind system_info = system.info () in
+         let uptime =
+           match system_info with
+           | Ok { System.uptime; _ } -> Some uptime
+           | Error _ -> None
+         in
+         let frame = sse_event (footer_fragment ?uptime ()) in
+         let%bind () = Pipe.write_if_open writer frame in
+         let%bind () = Clock.after (Time_float.Span.of_sec 1.) in
+         loop ())
+     in
+     let%map () = loop () in
+     Pipe.close writer);
+  Server.respond_with_pipe ~headers:sse_headers reader
 ;;
 
 let handle_events_service_status (systemd : Systemd.t) ~unit =
@@ -768,6 +987,7 @@ let handler git systemd system ~body:_ _sock req =
   | `GET, "/" -> handle_index git systemd system
   | `GET, "/app.js" -> js_response ~status:`OK app_js
   | `GET, "/events/system" -> handle_events_system system
+  | `GET, "/events/footer" -> handle_events_footer system
   | `GET, path when Option.is_some (parse_service_path path) ->
     let unit = Option.value_exn (parse_service_path path) in
     handle_service_page systemd ~unit

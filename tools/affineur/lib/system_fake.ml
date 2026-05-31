@@ -12,7 +12,7 @@ let walk ref_cell =
 ;;
 
 let cpu = ref 23
-let per_core = List.map [ 12; 47; 8; 63; 31; 5; 88; 19 ] ~f:ref
+let per_core = List.map [ 12; 47; 8; 63; 31; 5; 88; 19; 26; 44; 17; 39 ] ~f:ref
 
 let create () : System.t =
   let info () =
@@ -21,34 +21,16 @@ let create () : System.t =
          { System.uptime = "up 14 days, 7 hours, 23 minutes"
          ; cpu_percent = walk cpu
          ; cpu_per_core = List.map per_core ~f:walk
-         ; cpu_model = "AMD Ryzen 7 5800X"
-         ; cpu_cores = 8
+         ; cpu_model = "Intel(R) Xeon(R) CPU X5690 @ 3.47GHz"
+         ; cpu_cores = 12
          ; memory =
-             { System.total = "31Gi"; used = "9.4Gi"; free = "18Gi"; use_percent = 31 }
+             { System.total = "48Gi"; used = "9.4Gi"; free = "38Gi"; use_percent = 20 }
          ; disks =
              [ { System.mount = "/"
-               ; size = "256G"
-               ; used = "89G"
-               ; avail = "167G"
-               ; use_percent = 35
-               }
-             ; { mount = "/home"
-               ; size = "1.0T"
-               ; used = "612G"
-               ; avail = "388G"
-               ; use_percent = 61
-               }
-             ; { mount = "/nix/store"
-               ; size = "256G"
-               ; used = "142G"
-               ; avail = "114G"
-               ; use_percent = 55
-               }
-             ; { mount = "/var/log"
-               ; size = "50G"
-               ; used = "12G"
-               ; avail = "38G"
-               ; use_percent = 24
+               ; size = "457.8G"
+               ; used = "22.62G"
+               ; avail = "435.18G"
+               ; use_percent = 5
                }
              ]
          })
