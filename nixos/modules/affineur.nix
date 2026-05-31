@@ -53,7 +53,10 @@ in
     users.users.affineur = {
       isSystemUser = true;
       group = "affineur";
-      extraGroups = [ cfg.repoGroup ];
+      extraGroups = [
+        cfg.repoGroup
+        "systemd-journal"
+      ];
       description = "affineur HTTP server";
     };
     users.groups.affineur = { };
