@@ -129,6 +129,20 @@ let style =
       gap: 0.6rem;
       margin-bottom: 0.75rem;
     }
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+    a:hover { color: var(--foreground); }
+    .breadcrumb {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+      color: var(--muted-foreground);
+    }
+    .breadcrumb a { color: var(--terminal-cyan); }
+    .breadcrumb .current { color: var(--foreground); }
     .service .dot {
       width: 0.55rem;
       height: 0.55rem;
@@ -136,6 +150,7 @@ let style =
       text-shadow: 0 0 5px currentColor, 0 0 10px currentColor;
     }
     .service .name { font-weight: 700; color: var(--foreground); }
+    .service .name a { color: var(--foreground); }
 
     .state-active { color: var(--terminal-green); }
     .state-failed { color: var(--terminal-red); }
@@ -146,6 +161,11 @@ let style =
     .dot.state-failed { background: var(--terminal-red); color: var(--terminal-red); }
     .dot.state-inactive { background: var(--muted-foreground); color: var(--muted-foreground); }
     .dot.state-other { background: var(--terminal-amber); color: var(--terminal-amber); }
+
+    .bg-active { background: rgba(74, 222, 128, 0.04); }
+    .bg-failed { background: rgba(239, 68, 68, 0.05); border-color: rgba(239, 68, 68, 0.35); }
+    .bg-inactive { background: rgba(255, 255, 255, 0.02); }
+    .bg-other { background: rgba(212, 160, 23, 0.05); border-color: rgba(212, 160, 23, 0.35); }
 
     .prompt { margin-top: 1.25rem; }
     .prompt .sigil { color: var(--terminal-cyan); }
@@ -188,6 +208,64 @@ let style =
     .footer .name { font-weight: 700; color: var(--terminal-green); }
 
     .error { padding: 0.5rem 0; color: var(--terminal-red); }
+
+    .unit-panel {
+      padding: 1.25rem 1.5rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.02);
+    }
+    .unit-summary {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+    }
+    .unit-heading {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-weight: 700;
+      color: var(--foreground);
+    }
+    .unit-description { color: var(--muted-foreground); margin-top: 0.4rem; }
+    .unit-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+      gap: 0.75rem 1.25rem;
+    }
+    .unit-kv .key {
+      display: block;
+      color: var(--terminal-cyan);
+      font-size: 0.8rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .unit-kv .val {
+      display: block;
+      color: var(--foreground);
+      overflow-wrap: anywhere;
+    }
+    systemd-log-stream {
+      display: block;
+      height: min(34rem, 70vh);
+      overflow: auto;
+      padding: 1rem 1.25rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.28);
+    }
+    .log-line {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      color: var(--secondary-foreground);
+    }
+    .log-line::before {
+      content: "> ";
+      color: var(--terminal-cyan);
+    }
   |}
 ;;
 
@@ -213,6 +291,42 @@ customElements.define("live-system", class extends HTMLElement {
     this.es = new EventSource(src);
     this.es.onmessage = (e) => { this.innerHTML = e.data; };
     // On error the browser retries automatically; keep the current content.
+  }
+  disconnectedCallback() {
+    if (this.es) this.es.close();
+  }
+});
+
+customElements.define("systemd-unit-info", class extends HTMLElement {
+  connectedCallback() {
+    const src = this.getAttribute("src");
+    if (!src) return;
+    this.es = new EventSource(src);
+    this.es.onmessage = (e) => { this.innerHTML = e.data; };
+  }
+  disconnectedCallback() {
+    if (this.es) this.es.close();
+  }
+});
+
+customElements.define("systemd-log-stream", class extends HTMLElement {
+  connectedCallback() {
+    const src = this.getAttribute("src");
+    if (!src) return;
+    this.lines = this.querySelector(".log-lines") || this;
+    this.es = new EventSource(src);
+    this.es.onmessage = (e) => {
+      const shouldStick = this.scrollTop + this.clientHeight >= this.scrollHeight - 24;
+      const placeholder = this.lines.querySelector("[data-log-placeholder]");
+      if (placeholder) placeholder.remove();
+      const template = document.createElement("template");
+      template.innerHTML = e.data;
+      this.lines.append(template.content);
+      while (this.lines.childElementCount > 500) {
+        this.lines.firstElementChild.remove();
+      }
+      if (shouldStick) this.scrollTop = this.scrollHeight;
+    };
   }
   disconnectedCallback() {
     if (this.es) this.es.close();
@@ -298,6 +412,12 @@ let state_class = function
   | _ -> "other"
 ;;
 
+let service_path unit = "/services/" ^ Uri.pct_encode unit
+
+let event_path kind unit =
+  sprintf "/events/services/%s/%s" (Uri.pct_encode unit) kind
+;;
+
 let render_service
   { Systemd.name
   ; description = _
@@ -307,12 +427,14 @@ let render_service
   ; unit_file_state = _
   ; main_pid = _
   ; active_since = _
+  ; _
   }
   =
   let sc = state_class active_state in
   sprintf
-    {|<div class="service"><span class="dot state-%s"></span><span class="name">%s</span></div>|}
+    {|<div class="service"><span class="dot state-%s"></span><span class="name"><a href="%s">%s</a></span></div>|}
     sc
+    (escape (service_path name))
     (escape name)
 ;;
 
@@ -320,6 +442,70 @@ let render_services = function
   | Error msg -> error_block msg
   | Ok services -> String.concat (List.map services ~f:render_service)
 ;;
+
+let unit_kv key value =
+  if String.is_empty value
+  then ""
+  else
+    sprintf
+      {|<div class="unit-kv"><span class="key">%s</span><span class="val">%s</span></div>|}
+      (escape key)
+      (escape value)
+;;
+
+let render_unit_info
+  { Systemd.name
+  ; description
+  ; load_state
+  ; active_state
+  ; sub_state
+  ; unit_file_state
+  ; main_pid
+  ; active_since
+  ; fragment_path
+  ; drop_in_paths
+  ; exec_main_status
+  ; restart
+  }
+  =
+  let sc = state_class active_state in
+  let pid = if String.( = ) main_pid "0" then "none" else main_pid in
+  let state_label = sprintf "%s (%s)" active_state sub_state in
+  sprintf
+    {|<div class="unit-panel bg-%s">
+      <div class="unit-summary">
+        <div>
+          <div class="unit-heading"><span class="dot state-%s"></span><span>%s</span></div>
+          <div class="unit-description">%s</div>
+        </div>
+        <span class="badge state-%s">%s</span>
+      </div>
+      <div class="unit-grid">%s</div>
+    </div>|}
+    sc
+    sc
+    (escape name)
+    (escape description)
+    sc
+    (escape state_label)
+    (String.concat
+       [ unit_kv "Load state" load_state
+       ; unit_kv "Unit file state" unit_file_state
+       ; unit_kv "Main PID" pid
+       ; unit_kv "Active since" active_since
+       ; unit_kv "Restart" restart
+       ; unit_kv "Exec status" exec_main_status
+       ; unit_kv "Fragment path" fragment_path
+       ; unit_kv "Drop-ins" drop_in_paths
+       ])
+;;
+
+let render_unit_info_result = function
+  | Error msg -> error_block msg
+  | Ok service -> render_unit_info service
+;;
+
+let render_log_line line = sprintf {|<div class="log-line">%s</div>|} (escape line)
 
 let render_disk_row { System.mount; size; used; avail; use_percent } =
   sprintf
@@ -439,6 +625,33 @@ let handle_index (git : Git.t) (systemd : Systemd.t) (system : System.t) =
   html_response ~status:`OK (page_shell ~main)
 ;;
 
+let handle_service_page (systemd : Systemd.t) ~unit =
+  let%bind service = systemd.service ~unit in
+  match service with
+  | Error msg -> html_response ~status:`Not_found (page_shell ~main:(error_block msg))
+  | Ok service ->
+    let main =
+      String.concat
+        [ sprintf
+            {|<nav class="breadcrumb"><a href="/">cheesegrater</a><span>/</span><span class="current">%s</span></nav>|}
+            (escape service.name)
+        ; sprintf {|<h1 class="title">%s</h1>|} (escape service.name)
+        ; section_header "UNIT STATUS"
+        ; sprintf
+            {|<systemd-unit-info src="%s">%s</systemd-unit-info>|}
+            (escape (event_path "status" service.name))
+            (render_unit_info service)
+        ; section_header "JOURNAL"
+        ; prompt_line (sprintf "journalctl -u %s -n 100 -f -o short-iso" service.name)
+        ; sprintf
+            {|<systemd-log-stream src="%s"><div class="log-lines"><div class="dim" data-log-placeholder>connecting to journal...</div></div></systemd-log-stream>|}
+            (escape (event_path "logs" service.name))
+        ; footer
+        ]
+    in
+    html_response ~status:`OK (page_shell ~main)
+;;
+
 (* Server-Sent Events stream of the system section. Every second we read the
    data source, render the section, and push it as one SSE message. The browser
    swaps it into the <live-system> element, so the embedded UTC clock visibly
@@ -476,12 +689,93 @@ let handle_events_system (system : System.t) =
   Server.respond_with_pipe ~headers reader
 ;;
 
+let sse_headers =
+  Cohttp.Header.of_list
+    [ "content-type", "text/event-stream"
+    ; "cache-control", "no-cache"
+    ; "connection", "keep-alive"
+    ]
+;;
+
+let handle_events_service_status (systemd : Systemd.t) ~unit =
+  let reader, writer = Pipe.create () in
+  don't_wait_for
+    (let rec loop () =
+       if Pipe.is_closed writer
+       then return ()
+       else (
+         let%bind service = systemd.service ~unit in
+         let frame = sse_event (render_unit_info_result service) in
+         let%bind () = Pipe.write_if_open writer frame in
+         let%bind () = Clock.after (Time_float.Span.of_sec 2.) in
+         loop ())
+     in
+     let%map () = loop () in
+     Pipe.close writer);
+  Server.respond_with_pipe ~headers:sse_headers reader
+;;
+
+let handle_events_service_logs (systemd : Systemd.t) ~unit =
+  match%bind systemd.logs ~unit with
+  | Error msg ->
+    json_response
+      ~status:`Not_found
+      (Yojson.Safe.to_string (`Assoc [ "error", `String msg ]))
+  | Ok logs ->
+    let reader, writer = Pipe.create () in
+    don't_wait_for
+      (let rec loop () =
+         if Pipe.is_closed writer
+         then return ()
+         else (
+           match%bind Pipe.read logs with
+           | `Eof -> return ()
+           | `Ok line ->
+             let%bind () = Pipe.write_if_open writer (sse_event (render_log_line line)) in
+             loop ())
+       in
+       let%bind () = loop () in
+       Pipe.close writer;
+       return ());
+    don't_wait_for
+      (let%map () = Pipe.closed writer in
+       Pipe.close_read logs);
+    Server.respond_with_pipe ~headers:sse_headers reader
+;;
+
+let parse_service_path path =
+  match String.chop_prefix path ~prefix:"/services/" with
+  | None -> None
+  | Some "" -> None
+  | Some rest ->
+    (match String.split rest ~on:'/' with
+     | [ unit ] -> Some (Uri.pct_decode unit)
+     | _ -> None)
+;;
+
+let parse_service_event_path path =
+  match String.chop_prefix path ~prefix:"/events/services/" with
+  | None -> None
+  | Some rest ->
+    (match String.split rest ~on:'/' with
+     | [ unit; kind ] -> Some (Uri.pct_decode unit, kind)
+     | _ -> None)
+;;
+
 let handler git systemd system ~body:_ _sock req =
   let path = Uri.path (Request.uri req) in
   match Request.meth req, path with
   | `GET, "/" -> handle_index git systemd system
   | `GET, "/app.js" -> js_response ~status:`OK app_js
   | `GET, "/events/system" -> handle_events_system system
+  | `GET, path when Option.is_some (parse_service_path path) ->
+    let unit = Option.value_exn (parse_service_path path) in
+    handle_service_page systemd ~unit
+  | `GET, path when Option.is_some (parse_service_event_path path) ->
+    (match Option.value_exn (parse_service_event_path path) with
+     | unit, "status" -> handle_events_service_status systemd ~unit
+     | unit, "logs" -> handle_events_service_logs systemd ~unit
+     | _ -> json_response ~status:`Not_found {|{"error":"not found"}|})
   | `GET, "/health" -> json_response ~status:`OK {|{"status":"ok"}|}
   | `GET, "/version" ->
     json_response ~status:`OK (Printf.sprintf {|{"version":"%s"}|} version)

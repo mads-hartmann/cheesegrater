@@ -12,6 +12,10 @@ let properties =
   ; "UnitFileState"
   ; "MainPID"
   ; "ActiveEnterTimestamp"
+  ; "FragmentPath"
+  ; "DropInPaths"
+  ; "ExecMainStatus"
+  ; "Restart"
   ]
 ;;
 
@@ -41,6 +45,10 @@ let service_of_map ~fallback_name map =
   ; unit_file_state = get "UnitFileState" ~default:"unknown"
   ; main_pid = get "MainPID" ~default:"0"
   ; active_since = get "ActiveEnterTimestamp" ~default:""
+  ; fragment_path = get "FragmentPath" ~default:""
+  ; drop_in_paths = get "DropInPaths" ~default:""
+  ; exec_main_status = get "ExecMainStatus" ~default:""
+  ; restart = get "Restart" ~default:""
   }
 ;;
 
@@ -58,12 +66,73 @@ let show_unit ~systemctl unit =
   | Ok output -> Ok (service_of_map ~fallback_name:unit (parse_show output))
 ;;
 
-let create ?(systemctl = "systemctl") ?(units = Systemd.deployed_units) () : Systemd.t =
+let stream_logs ~journalctl unit =
+  let reader, writer = Pipe.create () in
+  let%map result =
+    Process.create
+      ~prog:journalctl
+      ~args:[ "-u"; unit; "-n"; "100"; "-f"; "--no-pager"; "-o"; "short-iso" ]
+      ()
+  in
+  match result with
+  | Error err ->
+    Pipe.close writer;
+    Error (Error.to_string_hum err)
+  | Ok process ->
+    let stdout = Process.stdout process in
+    let stderr = Process.stderr process in
+    don't_wait_for
+      (let rec pump () =
+         if Pipe.is_closed writer
+         then return ()
+         else (
+           match%bind Reader.read_line stdout with
+           | `Eof -> return ()
+           | `Ok line ->
+             let%bind () = Pipe.write_if_open writer line in
+             pump ())
+       in
+       let%bind () = pump () in
+       Pipe.close writer;
+       return ());
+    don't_wait_for (let%map _ = Reader.contents stderr in ());
+    don't_wait_for
+      (let%map _ = Pipe.closed writer in
+       Process.send_signal process Signal.term);
+    don't_wait_for
+      (let%map _ = Process.wait process in
+       Pipe.close writer);
+    Ok reader
+;;
+
+let create
+  ?(systemctl = "systemctl")
+  ?(journalctl = "journalctl")
+  ?(units = Systemd.deployed_units)
+  ()
+  : Systemd.t
+  =
+  let allowed_units = String.Set.of_list units in
+  let ensure_allowed unit =
+    if Set.mem allowed_units unit
+    then Ok ()
+    else Error (sprintf "unknown or unsupported unit: %s" unit)
+  in
+  let service ~unit =
+    match ensure_allowed unit with
+    | Error _ as err -> return err
+    | Ok () -> show_unit ~systemctl unit
+  in
   let services () =
     let%map results = Deferred.List.map ~how:`Sequential units ~f:(show_unit ~systemctl) in
     match Result.all results with
     | Ok services -> Ok services
     | Error msg -> Error msg
   in
-  { Systemd.services }
+  let logs ~unit =
+    match ensure_allowed unit with
+    | Error _ as err -> return err
+    | Ok () -> stream_logs ~journalctl unit
+  in
+  { Systemd.services; service; logs }
 ;;
