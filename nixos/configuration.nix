@@ -129,7 +129,10 @@
   # List packages installed in system profile.
   # You can use https://search.nixos.org/ to find more packages (and options).
   environment.systemPackages = with pkgs; [
+    dmidecode
     git
+    nvme-cli
+    pciutils
   ];
 
   # Some programs need SUID wrappers, can be configured further or are
