@@ -124,7 +124,7 @@ let create
     | Ok () -> show_unit ~systemctl unit
   in
   let services () =
-    let%map results = Deferred.List.map ~how:`Sequential units ~f:(show_unit ~systemctl) in
+    let%map results = Deferred.List.map ~how:`Parallel units ~f:(show_unit ~systemctl) in
     match Result.all results with
     | Ok services -> Ok services
     | Error msg -> Error msg

@@ -5,6 +5,14 @@ open Affineur_lib
 
 let version = Version.version
 
+let static_cache_control =
+  if String.equal version "dev"
+  then "no-cache"
+  else "public, max-age=31536000, immutable"
+;;
+
+let asset_path path = sprintf "%s?v=%s" path (Uri.pct_encode version)
+
 let json_response ~status body =
   let headers = Cohttp.Header.of_list [ "content-type", "application/json" ] in
   Server.respond_string ~status ~headers body
@@ -585,7 +593,20 @@ let sse_event html =
 
 let js_response ~status body =
   let headers =
-    Cohttp.Header.of_list [ "content-type", "application/javascript; charset=utf-8" ]
+    Cohttp.Header.of_list
+      [ "content-type", "application/javascript; charset=utf-8"
+      ; "cache-control", static_cache_control
+      ]
+  in
+  Server.respond_string ~status ~headers body
+;;
+
+let css_response ~status body =
+  let headers =
+    Cohttp.Header.of_list
+      [ "content-type", "text/css; charset=utf-8"
+      ; "cache-control", static_cache_control
+      ]
   in
   Server.respond_string ~status ~headers body
 ;;
@@ -601,16 +622,17 @@ let page_shell ~main =
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <style>%s</style>
+  <link rel="stylesheet" href="%s">
 </head>
 <body class="crt-flicker">
   <div class="page">%s</div>
   <div class="crt-overlay"></div>
-  <script src="/app.js" defer></script>
+  <script src="%s" defer></script>
 </body>
 </html>|}
-    style
+    (asset_path "/style.css")
     main
+    (asset_path "/app.js")
 ;;
 
 (* Section header: uppercase glowing title, matching the SPA's section dividers. *)
@@ -954,9 +976,11 @@ let live_footer ?uptime () =
 let handle_index (git : Git.t) (systemd : Systemd.t) (system : System.t) =
   (* Each section degrades to an inline error block if its source fails, so a
      single failing data source never takes down the whole page. *)
-  let%bind services = systemd.services () in
-  let%bind system_info = system.info () in
-  let%bind commits = git.recent_commits () in
+  let%bind (services, system_info), commits =
+    Deferred.both
+      (Deferred.both (systemd.services ()) (system.info ()))
+      (git.recent_commits ())
+  in
   let uptime =
     match system_info with
     | Ok { System.uptime; _ } -> Some uptime
@@ -1157,6 +1181,7 @@ let handler git systemd system ~body:_ _sock req =
   let path = Uri.path (Request.uri req) in
   match Request.meth req, path with
   | `GET, "/" -> handle_index git systemd system
+  | `GET, "/style.css" -> css_response ~status:`OK style
   | `GET, "/app.js" -> js_response ~status:`OK app_js
   | `GET, path when Option.is_some (parse_system_resource_event_path path) ->
     let kind = Option.value_exn (parse_system_resource_event_path path) in
