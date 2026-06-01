@@ -46,6 +46,12 @@
         src = ./.;
         hooks = {
           nixfmt.enable = true;
+          ocamlformat = {
+            enable = true;
+            package = ocamlPackages.ocamlformat;
+            entry = "${ocamlPackages.ocamlformat}/bin/ocamlformat --inplace";
+            files = "^tools/(affineur|mdq)/.*\\.mli?$";
+          };
           statix.enable = true;
         };
       };
