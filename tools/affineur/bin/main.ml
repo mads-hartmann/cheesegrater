@@ -165,11 +165,29 @@ let style =
     .bg-inactive { background: rgba(255, 255, 255, 0.02); }
     .bg-other { background: rgba(212, 160, 23, 0.05); border-color: rgba(212, 160, 23, 0.35); }
 
-    .prompt { margin-top: 1.25rem; }
+    .prompt-body {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      margin-top: 0.45rem;
+    }
     .prompt .sigil { color: var(--terminal-cyan); }
     .prompt .cmd { color: var(--muted-foreground); }
 
-    .output { padding-left: 1.25rem; margin-top: 0.25rem; }
+    .output {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      min-width: 0;
+      margin-top: 0.25rem;
+    }
+    .output-label {
+      flex: 0 0 5rem;
+    }
+    .output-percent {
+      flex: 0 0 3rem;
+      text-align: right;
+    }
     .bright { color: var(--foreground); }
     .dim { color: var(--muted-foreground); }
 
@@ -178,6 +196,7 @@ let style =
       gap: 1rem;
     }
     .resource-panel {
+      display: block;
       padding: 1rem 1.1rem;
       border: 1px solid var(--border);
       border-radius: 6px;
@@ -188,6 +207,7 @@ let style =
     .resource-heading {
       display: flex;
       justify-content: space-between;
+      align-items: center;
       gap: 1rem;
       color: var(--terminal-green);
       font-size: 1rem;
@@ -201,6 +221,36 @@ let style =
       font-size: 0.78rem;
       font-weight: 400;
       text-shadow: none;
+    }
+    .resource-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .live-toggle {
+      display: none;
+      appearance: none;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0.15rem 0.45rem;
+      background: rgba(0, 0, 0, 0.2);
+      color: var(--terminal-cyan);
+      font: inherit;
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    live-resource-card:defined .live-toggle {
+      display: inline-flex;
+    }
+    .live-toggle:hover {
+      color: var(--foreground);
+      border-color: var(--terminal-cyan);
+    }
+    .live-toggle[aria-pressed="true"] {
+      color: var(--terminal-amber);
+      border-color: rgba(212, 160, 23, 0.45);
     }
     .resource-grid {
       display: grid;
@@ -235,26 +285,10 @@ let style =
       font-weight: 700;
     }
     .inventory-probe {
-      margin-top: 0.85rem;
-      padding-top: 0.65rem;
-      border-top: 1px solid var(--border);
       color: var(--muted-foreground);
       overflow-wrap: anywhere;
     }
-    .inventory-probe .label {
-      color: var(--terminal-amber);
-      font-size: 0.78rem;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-    .inventory-probe code {
-      display: block;
-      margin-top: 0.25rem;
-      color: var(--foreground);
-      font-family: inherit;
-      white-space: normal;
-    }
-    .usage-title {
+    .resource-label {
       color: var(--terminal-amber);
       font-size: 0.78rem;
       letter-spacing: 0.08em;
@@ -262,10 +296,38 @@ let style =
     }
     .usage-body { margin-top: 0.45rem; }
 
-    .bar { white-space: pre; letter-spacing: -1px; }
+    .bar {
+      --percent: 0;
+      flex: 1 1 auto;
+      display: flex;
+      align-items: center;
+      min-width: 8rem;
+      white-space: nowrap;
+      letter-spacing: 0;
+    }
     .bar .track-edge { color: var(--muted-foreground); }
-    .bar .filled { color: var(--terminal-green); text-shadow: 0 0 5px var(--secondary-foreground), 0 0 10px var(--secondary-foreground); }
-    .bar .empty { color: var(--border); }
+    .bar .filled,
+    .bar .empty {
+      display: block;
+      height: 1em;
+      min-width: 0;
+      background: repeating-linear-gradient(
+        90deg,
+        currentColor 0,
+        currentColor 0.6ch,
+        transparent 0.6ch,
+        transparent 1ch
+      );
+    }
+    .bar .filled {
+      flex: 0 0 calc(var(--percent) * 1%);
+      color: var(--terminal-green);
+      text-shadow: 0 0 5px var(--secondary-foreground), 0 0 10px var(--secondary-foreground);
+    }
+    .bar .empty {
+      flex: 1 1 auto;
+      color: var(--border);
+    }
 
     table.df { border-collapse: collapse; width: 100%; }
     table.df td { padding: 0.35rem 0.75rem 0.35rem 0; white-space: nowrap; }
@@ -278,7 +340,7 @@ let style =
       font-weight: 400;
     }
     table.df th.num { text-align: right; }
-    .df-wrap { padding-left: 1.25rem; margin-top: 0.5rem; }
+    .df-wrap { margin-top: 0.5rem; }
 
     .commit {
       display: flex;
@@ -356,31 +418,63 @@ let style =
   |}
 ;;
 
-(* The only client-side JavaScript on the page: a custom element that subscribes
-   to a Server-Sent Events stream and swaps each pushed HTML fragment into place.
-   Rendering stays on the server (no duplicated markup or styling in JS); the
-   server decides when to push and the client just listens.
+(* The only client-side JavaScript on the page: custom elements subscribe to
+   Server-Sent Events streams and swap pushed HTML fragments into small data
+   targets. Rendering stays on the server (no duplicated markup or styling in
+   JS); the server decides when to push and the client just listens.
 
-   Usage: <live-system src="/events/system">...</live-system>
-   The initial children are the server-rendered fragment, so the section is
-   fully populated before any JS runs and degrades gracefully if JS is off.
+   Usage: <live-resource-card src="/events/system/cpu">...</live-resource-card>
+   The initial children are server-rendered, so each card is fully populated
+   before any JS runs and degrades gracefully if JS is off.
 
    EventSource is opened in [connectedCallback] and closed in
-   [disconnectedCallback], so the connection never outlives the element. It also
-   reconnects automatically on transient network errors, and the last pushed
-   content stays in place until the next message arrives. *)
+   [disconnectedCallback], so the connection never outlives the element. Each
+   card also owns a pause/resume button; pausing closes only that card's stream,
+   which stops its server-side producer loop once the pipe closes. *)
 let app_js =
   {|"use strict";
-customElements.define("live-system", class extends HTMLElement {
+customElements.define("live-resource-card", class extends HTMLElement {
   connectedCallback() {
     const src = this.getAttribute("src");
     if (!src) return;
-    this.es = new EventSource(src);
-    this.es.onmessage = (e) => { this.innerHTML = e.data; };
+    this.src = src;
+    this.target = this.querySelector("[data-live-resource-target]");
+    if (!this.target) return;
+    this.toggle = this.querySelector("[data-live-toggle]");
+    this.paused = false;
+    this.open();
+    if (this.toggle) {
+      this.toggle.addEventListener("click", () => {
+        this.paused = !this.paused;
+        this.renderToggle();
+        if (this.paused) this.close();
+        else this.open();
+      });
+      this.renderToggle();
+    }
+  }
+  open() {
+    this.close();
+    this.es = new EventSource(this.src);
+    this.es.onmessage = (e) => {
+      if (!this.paused) this.target.innerHTML = e.data;
+    };
     // On error the browser retries automatically; keep the current content.
   }
+  close() {
+    if (this.es) {
+      this.es.close();
+      this.es = null;
+    }
+  }
+  renderToggle() {
+    if (!this.toggle) return;
+    this.toggle.setAttribute("aria-pressed", String(this.paused));
+    this.toggle.textContent = this.paused ? "Paused" : "Live";
+    this.toggle.title = this.paused ? "Resume live updates" : "Pause live updates";
+  }
   disconnectedCallback() {
-    if (this.es) this.es.close();
+    this.close();
   }
 });
 
@@ -525,6 +619,10 @@ let prompt_line cmd =
     (escape cmd)
 ;;
 
+let prompt_body prompts =
+  sprintf {|<div class="prompt-body">%s</div>|} (String.concat prompts)
+;;
+
 let render_hardware { slot; title; probes = _ } =
   sprintf
     {|<div class="hardware-panel">
@@ -539,47 +637,56 @@ let render_probes { slot = _; title = _; probes } =
   let probe_lines =
     probes
     |> List.map ~f:prompt_line
-    |> String.concat
+    |> prompt_body
   in
   sprintf
     {|<div class="probes-panel">
-      <div class="inventory-probe"><span class="label">probes</span>%s</div>
+      <div class="inventory-probe"><span class="resource-label">probes</span>%s</div>
     </div>|}
     probe_lines
 ;;
 
-let resource_panel ~heading ?stamp hardware ~usage =
+let resource_panel ~heading ?stamp ?src hardware ~usage =
   sprintf
-    {|<section class="resource-panel">
-      <div class="resource-heading"><span>%s</span>%s</div>
+    {|<%s class="resource-panel"%s>
+      <div class="resource-heading"><span>%s</span><span class="resource-actions">%s%s</span></div>
       <div class="resource-grid">%s</div>
-    </section>|}
+    </%s>|}
+    (match src with
+     | Some _ -> "live-resource-card"
+     | None -> "section")
+    (match src with
+     | Some src -> sprintf {| src="%s"|} (escape src)
+     | None -> "")
     (escape heading)
     (match stamp with
      | Some stamp -> sprintf {|<span class="stamp">%s</span>|} (escape stamp)
      | None -> "")
+    (match src with
+     | Some _ ->
+       {|<button type="button" class="live-toggle" data-live-toggle aria-pressed="false">Live</button>|}
+     | None -> "")
     (String.concat
        [ render_hardware hardware
        ; sprintf
-           {|<div class="usage-panel"><div class="usage-title">usage</div><div class="usage-body">%s</div></div>|}
+           {|<div class="usage-panel"><div class="resource-label">usage</div><div class="usage-body" data-live-resource-target>%s</div></div>|}
            usage
        ; render_probes hardware
        ])
+    (match src with
+     | Some _ -> "live-resource-card"
+     | None -> "section")
 ;;
 
 let error_block msg = sprintf {|<div class="error">Error: %s</div>|} (escape msg)
 
-(* An ASCII-style progress bar: [ filled empty ]. Mirrors the SPA's
-   [progress_bar]: at least one filled block once percent > 0, clamped 0..100. *)
-let progress_bar ~percent ~width_chars =
+(* A CSS-sized progress bar: the filled and empty regions are flex children, so
+   the bar expands to whatever horizontal space the usage row has available. *)
+let progress_bar ~percent =
   let percent = Int.max 0 (Int.min 100 percent) in
-  let filled = percent * width_chars / 100 in
-  let filled = Int.max (if percent > 0 then 1 else 0) filled in
-  let empty = width_chars - filled in
   sprintf
-    {|<span class="bar"><span class="track-edge">[ </span><span class="filled">%s</span><span class="empty">%s</span><span class="track-edge"> ]</span></span>|}
-    (String.make filled '#')
-    (String.make empty '#')
+    {|<span class="bar" style="--percent:%d"><span class="track-edge">[ </span><span class="filled"></span><span class="empty"></span><span class="track-edge"> ]</span></span>|}
+    percent
 ;;
 
 (* Map an active-state to the css suffix used to theme a service card, its
@@ -701,66 +808,68 @@ let render_disk_row { System.mount; size; used; avail; use_percent } =
    share the same "graphics". *)
 let labeled_bar ~label ~percent =
   sprintf
-    {|<div class="output"><span class="bright" style="display:inline-block;width:5rem">%s</span>%s<span class="bright" style="margin-left:1rem">%d%%</span></div>|}
+    {|<div class="output"><span class="bright output-label">%s</span>%s<span class="bright output-percent">%d%%</span></div>|}
     (escape label)
-    (progress_bar ~percent ~width_chars:28)
+    (progress_bar ~percent)
     percent
+;;
+
+let render_cpu_usage ~cpu_percent ~cpu_per_core =
+  let per_core_bars =
+    String.concat
+      (List.mapi cpu_per_core ~f:(fun i percent ->
+         labeled_bar ~label:(sprintf "cpu%d" i) ~percent))
+  in
+  String.concat [ labeled_bar ~label:"CPU" ~percent:cpu_percent; per_core_bars ]
+;;
+
+let render_memory_usage { System.total; used; free; use_percent = mem_use_percent } =
+  String.concat
+    [ labeled_bar ~label:"MEM" ~percent:mem_use_percent
+    ; sprintf
+        {|<div class="output"><span class="dim">%s used / %s total / %s free</span></div>|}
+        (escape used)
+        (escape total)
+        (escape free)
+    ]
+;;
+
+let render_storage_usage disks =
+  let df_header =
+    {|<tr><th>MOUNT</th><th class="num">SIZE</th><th class="num">USED</th><th class="num">AVAIL</th><th class="num">USE%</th></tr>|}
+  in
+  let rows = String.concat (List.map disks ~f:render_disk_row) in
+  sprintf {|<div class="df-wrap"><table class="df">%s%s</table></div>|} df_header rows
 ;;
 
 let render_system = function
   | Error msg -> error_block msg
-  | Ok { System.uptime = _
-       ; cpu_percent
-       ; cpu_per_core
-       ; cpu_model = _
-       ; cpu_cores = _
-       ; memory
-       ; disks
-       } ->
-    let df_header =
-      {|<tr><th>MOUNT</th><th class="num">SIZE</th><th class="num">USED</th><th class="num">AVAIL</th><th class="num">USE%</th></tr>|}
-    in
-    let rows = String.concat (List.map disks ~f:render_disk_row) in
-    let per_core_bars =
-      String.concat
-        (List.mapi cpu_per_core ~f:(fun i percent ->
-           labeled_bar ~label:(sprintf "cpu%d" i) ~percent))
-    in
-    let { System.total; used; free; use_percent = mem_use_percent } = memory in
+  | Ok system_info ->
+    let { System.cpu_percent; cpu_per_core; memory; disks; _ } = system_info in
     String.concat
       [ {|<div class="resource-stack">|}
       ; resource_panel
           ~heading:"CPU"
+          ~src:"/events/system/cpu"
           cpu_hardware
-          ~usage:
-            (String.concat
-               [ labeled_bar ~label:"CPU" ~percent:cpu_percent
-               ; per_core_bars
-               ])
+          ~usage:(render_cpu_usage ~cpu_percent ~cpu_per_core)
       ; resource_panel
           ~heading:"MEMORY"
+          ~src:"/events/system/memory"
           memory_hardware
-          ~usage:
-            (String.concat
-               [ labeled_bar ~label:"MEM" ~percent:mem_use_percent
-               ; sprintf
-                   {|<div class="output"><span class="dim">%s used / %s total / %s free</span></div>|}
-                   (escape used)
-                   (escape total)
-                   (escape free)
-               ])
+          ~usage:(render_memory_usage memory)
       ; resource_panel
           ~heading:"STORAGE"
+          ~src:"/events/system/storage"
           storage_hardware
-          ~usage:
-            (sprintf {|<div class="df-wrap"><table class="df">%s%s</table></div>|} df_header rows)
+          ~usage:(render_storage_usage disks)
       ; {|</div>|}
       ]
 ;;
 
-(* The system section's inner HTML, rendered on its own so it can be returned
-   both inside the full page and from the [/partials/system] endpoint that the
-   client polls. *)
+(* The system section's inner HTML. Each resource card contains a smaller live
+   target so SSE updates replace only the changing usage data, not the static
+   card shell. *)
 let system_section system_info =
   String.concat [ section_header "SYSTEM RESOURCES"; render_system system_info ]
 ;;
@@ -776,7 +885,7 @@ let render_commits = function
     in
     let rows = String.concat (List.map commits ~f:row) in
     String.concat
-      [ prompt_line "git log --oneline -5"
+      [ prompt_body [ prompt_line "git log --oneline -5" ]
       ; sprintf {|<div class="commits-wrap">%s</div>|} rows
       ]
 ;;
@@ -814,13 +923,10 @@ let handle_index (git : Git.t) (systemd : Systemd.t) (system : System.t) =
       [ {|<h1 class="title">cheesegrater</h1>|}
       ; section_header "SERVICES"
       ; render_services services
-      (* System resources update live over SSE: the <live-system> element
-         subscribes to /events/system and swaps in each pushed fragment. The
-         initial children are the server-rendered section, so it is populated
-         before any JS runs. *)
-      ; sprintf
-          {|<live-system src="/events/system">%s</live-system>|}
-          (system_section system_info)
+      (* System resources update live over per-card SSE streams. The initial
+         card contents are server-rendered, so the dashboard is populated before
+         JS runs and each card can be paused independently. *)
+      ; system_section system_info
       ; section_header "RECENT COMMITS"
       ; render_commits commits
       ; live_footer ?uptime ()
@@ -846,7 +952,7 @@ let handle_service_page (systemd : Systemd.t) ~unit =
             (escape (event_path "status" service.name))
             (render_unit_info service)
         ; section_header "JOURNAL"
-        ; prompt_line (sprintf "journalctl -u %s -n 100 -f -o short-iso" service.name)
+        ; prompt_body [ prompt_line (sprintf "journalctl -u %s -n 100 -f -o short-iso" service.name) ]
         ; sprintf
             {|<systemd-log-stream src="%s"><div class="log-lines"><div class="dim" data-log-placeholder>connecting to journal...</div></div></systemd-log-stream>|}
             (escape (event_path "logs" service.name))
@@ -864,16 +970,35 @@ let sse_headers =
     ]
 ;;
 
-(* Server-Sent Events stream of the system section. Every second we read the
-   data source, render the section, and push it as one SSE message. The browser
-   swaps it into the <live-system> element.
+let read_system_resource_usage (system : System.t) ~kind =
+  match kind with
+  | "cpu" ->
+    let%map cpu_percent, cpu_per_core = system.cpu_usage () in
+    render_cpu_usage ~cpu_percent ~cpu_per_core
+  | "memory" ->
+    let%map memory = system.memory () in
+    (match memory with
+     | Ok memory -> render_memory_usage memory
+     | Error msg -> error_block msg)
+  | "storage" ->
+    let%map disks = system.disks () in
+    (match disks with
+     | Ok disks -> render_storage_usage disks
+     | Error msg -> error_block msg)
+  | _ -> return (error_block "unknown system resource")
+;;
+
+(* Server-Sent Events stream for one system resource's usage data. Every second
+   we read the data source, render only the requested resource's changing data,
+   and push it as one SSE message. The browser swaps it into that card's
+   data-live-resource-target, leaving the static card shell untouched.
 
    The response body is a [Pipe] fed by a background loop. [Pipe.write_if_open]
    resolves only once the chunk is flushed, which paces the loop to the client:
    a slow or paused consumer applies backpressure rather than buffering without
    bound. When the client disconnects the pipe closes, [is_closed] becomes true,
    and the loop exits, ending the per-connection work. *)
-let handle_events_system (system : System.t) =
+let handle_events_system_resource (system : System.t) ~kind =
   let reader, writer = Pipe.create () in
   (* Producer loop: runs detached from the response so the headers are sent
      immediately and frames stream as they are produced. *)
@@ -882,8 +1007,8 @@ let handle_events_system (system : System.t) =
        if Pipe.is_closed writer
        then return ()
        else (
-         let%bind system_info = system.info () in
-         let frame = sse_event (system_section system_info) in
+         let%bind usage = read_system_resource_usage system ~kind in
+         let frame = sse_event usage in
          let%bind () = Pipe.write_if_open writer frame in
          let%bind () = Clock.after (Time_float.Span.of_sec 1.) in
          loop ())
@@ -900,13 +1025,8 @@ let handle_events_footer (system : System.t) =
        if Pipe.is_closed writer
        then return ()
        else (
-         let%bind system_info = system.info () in
-         let uptime =
-           match system_info with
-           | Ok { System.uptime; _ } -> Some uptime
-           | Error _ -> None
-         in
-         let frame = sse_event (footer_fragment ?uptime ()) in
+         let%bind uptime = system.uptime () in
+         let frame = sse_event (footer_fragment ~uptime ()) in
          let%bind () = Pipe.write_if_open writer frame in
          let%bind () = Clock.after (Time_float.Span.of_sec 1.) in
          loop ())
@@ -981,12 +1101,22 @@ let parse_service_event_path path =
      | _ -> None)
 ;;
 
+let parse_system_resource_event_path path =
+  match String.chop_prefix path ~prefix:"/events/system/" with
+  | None -> None
+  | Some kind when List.mem [ "cpu"; "memory"; "storage" ] kind ~equal:String.equal ->
+    Some kind
+  | Some _ -> None
+;;
+
 let handler git systemd system ~body:_ _sock req =
   let path = Uri.path (Request.uri req) in
   match Request.meth req, path with
   | `GET, "/" -> handle_index git systemd system
   | `GET, "/app.js" -> js_response ~status:`OK app_js
-  | `GET, "/events/system" -> handle_events_system system
+  | `GET, path when Option.is_some (parse_system_resource_event_path path) ->
+    let kind = Option.value_exn (parse_system_resource_event_path path) in
+    handle_events_system_resource system ~kind
   | `GET, "/events/footer" -> handle_events_footer system
   | `GET, path when Option.is_some (parse_service_path path) ->
     let unit = Option.value_exn (parse_service_path path) in

@@ -13,8 +13,8 @@ the system-resources section live.
 
 - `GET /` — the dashboard: systemd service status, system resources (uptime, CPU, disks), and recent commits
 - `GET /services/<unit>` — a service detail page with a breadcrumb, live systemd unit status, and journal output
-- `GET /app.js` — the `<live-system>` custom element that subscribes to the SSE stream
-- `GET /events/system` — Server-Sent Events stream that pushes the re-rendered system-resources section once per second
+- `GET /app.js` — the live custom elements that subscribe to SSE streams
+- `GET /events/system/<cpu|memory|storage>` — Server-Sent Events streams that push updated resource usage fragments once per second
 - `GET /events/services/<unit>/status` — Server-Sent Events stream that pushes updated unit status
 - `GET /events/services/<unit>/logs` — Server-Sent Events stream of `journalctl -u <unit> -n 100 -f -o short-iso`
 - `GET /health` — returns `200 OK` with `{"status":"ok"}`
@@ -38,14 +38,16 @@ detail pages use custom elements for both the status panel and journal stream:
 `<systemd-unit-info>` swaps in periodic SSE status updates, and
 `<systemd-log-stream>` appends SSE log events from `journalctl`.
 
-The system-resources section updates live without a page reload. The page wraps
-it in a `<live-system>` custom element (served at `/app.js`) that opens an
-`EventSource` to `/events/system`. The server renders that section every second
-and pushes it down the stream; the element swaps each fragment into place, so
-the embedded UTC clock visibly advances each second. Rendering stays on the
-server — the client only swaps in HTML it receives. The section's initial
-markup is server-rendered, so it is populated before any JS runs and degrades
-gracefully if JavaScript is disabled.
+The system-resources section updates live without a page reload. Each resource
+card is a `<live-resource-card>` custom element (served at `/app.js`) that opens
+its own `EventSource` to `/events/system/cpu`, `/events/system/memory`, or
+`/events/system/storage`. The server renders only that card's usage fragment
+every second and pushes it down the stream; the element swaps the fragment into
+the card's data target, leaving the static hardware and probe markup alone.
+Each card has its own pause/resume control, which closes or reopens only that
+card's SSE connection. Rendering stays on the server — the client only swaps in
+HTML it receives. The section's initial markup is server-rendered, so it is
+populated before any JS runs and degrades gracefully if JavaScript is disabled.
 
 ## Environment variables
 

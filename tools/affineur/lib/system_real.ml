@@ -220,12 +220,16 @@ let read_memory () =
 ;;
 
 let create () : System.t =
+  let uptime = read_uptime in
+  let cpu_usage = read_cpu_usage in
+  let memory = read_memory in
+  let disks = read_disks in
   let info () =
-    let%bind uptime = read_uptime () in
-    let%bind cpu_percent, cpu_per_core = read_cpu_usage () in
+    let%bind uptime = uptime () in
+    let%bind cpu_percent, cpu_per_core = cpu_usage () in
     let%bind cpu_model, cpu_cores = read_cpu_model () in
-    let%bind memory_result = read_memory () in
-    let%map disks_result = read_disks () in
+    let%bind memory_result = memory () in
+    let%map disks_result = disks () in
     match memory_result, disks_result with
     | Error msg, _ -> Error msg
     | _, Error msg -> Error msg
@@ -240,5 +244,5 @@ let create () : System.t =
         ; disks
         }
   in
-  { System.info }
+  { System.info; uptime; cpu_usage; memory; disks }
 ;;
