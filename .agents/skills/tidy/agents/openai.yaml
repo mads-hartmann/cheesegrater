@@ -1,0 +1,7 @@
+interface:
+  display_name: "Tidy"
+  short_description: "Refactor OCaml code idiomatically."
+  default_prompt: "Use $tidy to analyze and refactor OCaml code in this repository."
+
+policy:
+  allow_implicit_invocation: true

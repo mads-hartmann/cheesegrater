@@ -583,6 +583,31 @@ let sse_event html =
   String.concat ~sep:"\n" data_lines ^ "\n\n"
 ;;
 
+let sse_headers =
+  Cohttp.Header.of_list
+    [ "content-type", "text/event-stream"
+    ; "cache-control", "no-cache"
+    ; "connection", "keep-alive"
+    ]
+;;
+
+let stream_sse ?(delay = Time_float.Span.of_sec 1.) render =
+  let reader, writer = Pipe.create () in
+  don't_wait_for
+    (let rec loop () =
+       if Pipe.is_closed writer
+       then return ()
+       else (
+         let%bind html = render () in
+         let%bind () = Pipe.write_if_open writer (sse_event html) in
+         let%bind () = Clock.after delay in
+         loop ())
+     in
+     let%map () = loop () in
+     Pipe.close writer);
+  Server.respond_with_pipe ~headers:sse_headers reader
+;;
+
 let js_response ~status body =
   let headers =
     Cohttp.Header.of_list [ "content-type", "application/javascript; charset=utf-8" ]
@@ -1006,14 +1031,6 @@ let handle_service_page (systemd : Systemd.t) ~unit =
     html_response ~status:`OK (page_shell ~main)
 ;;
 
-let sse_headers =
-  Cohttp.Header.of_list
-    [ "content-type", "text/event-stream"
-    ; "cache-control", "no-cache"
-    ; "connection", "keep-alive"
-    ]
-;;
-
 let read_system_resource_usage (system : System.t) ~kind =
   match kind with
   | "cpu" ->
@@ -1043,59 +1060,19 @@ let read_system_resource_usage (system : System.t) ~kind =
    bound. When the client disconnects the pipe closes, [is_closed] becomes true,
    and the loop exits, ending the per-connection work. *)
 let handle_events_system_resource (system : System.t) ~kind =
-  let reader, writer = Pipe.create () in
-  (* Producer loop: runs detached from the response so the headers are sent
-     immediately and frames stream as they are produced. *)
-  don't_wait_for
-    (let rec loop () =
-       if Pipe.is_closed writer
-       then return ()
-       else (
-         let%bind usage = read_system_resource_usage system ~kind in
-         let frame = sse_event usage in
-         let%bind () = Pipe.write_if_open writer frame in
-         let%bind () = Clock.after (Time_float.Span.of_sec 1.) in
-         loop ())
-     in
-     let%map () = loop () in
-     Pipe.close writer);
-  Server.respond_with_pipe ~headers:sse_headers reader
+  stream_sse (fun () -> read_system_resource_usage system ~kind)
 ;;
 
 let handle_events_footer (system : System.t) =
-  let reader, writer = Pipe.create () in
-  don't_wait_for
-    (let rec loop () =
-       if Pipe.is_closed writer
-       then return ()
-       else (
-         let%bind uptime = system.uptime () in
-         let frame = sse_event (footer_fragment ~uptime ()) in
-         let%bind () = Pipe.write_if_open writer frame in
-         let%bind () = Clock.after (Time_float.Span.of_sec 1.) in
-         loop ())
-     in
-     let%map () = loop () in
-     Pipe.close writer);
-  Server.respond_with_pipe ~headers:sse_headers reader
+  stream_sse (fun () ->
+    let%map uptime = system.uptime () in
+    footer_fragment ~uptime ())
 ;;
 
 let handle_events_service_status (systemd : Systemd.t) ~unit =
-  let reader, writer = Pipe.create () in
-  don't_wait_for
-    (let rec loop () =
-       if Pipe.is_closed writer
-       then return ()
-       else (
-         let%bind service = systemd.service ~unit in
-         let frame = sse_event (render_unit_info_result service) in
-         let%bind () = Pipe.write_if_open writer frame in
-         let%bind () = Clock.after (Time_float.Span.of_sec 2.) in
-         loop ())
-     in
-     let%map () = loop () in
-     Pipe.close writer);
-  Server.respond_with_pipe ~headers:sse_headers reader
+  stream_sse ~delay:(Time_float.Span.of_sec 2.) (fun () ->
+    let%map service = systemd.service ~unit in
+    render_unit_info_result service)
 ;;
 
 let handle_events_service_logs (systemd : Systemd.t) ~unit =
@@ -1158,45 +1135,47 @@ let handler git systemd system ~body:_ _sock req =
   match Request.meth req, path with
   | `GET, "/" -> handle_index git systemd system
   | `GET, "/app.js" -> js_response ~status:`OK app_js
-  | `GET, path when Option.is_some (parse_system_resource_event_path path) ->
-    let kind = Option.value_exn (parse_system_resource_event_path path) in
-    handle_events_system_resource system ~kind
   | `GET, "/events/footer" -> handle_events_footer system
-  | `GET, path when Option.is_some (parse_service_path path) ->
-    let unit = Option.value_exn (parse_service_path path) in
-    handle_service_page systemd ~unit
-  | `GET, path when Option.is_some (parse_service_event_path path) ->
-    (match Option.value_exn (parse_service_event_path path) with
-     | unit, "status" -> handle_events_service_status systemd ~unit
-     | unit, "logs" -> handle_events_service_logs systemd ~unit
-     | _ -> json_response ~status:`Not_found {|{"error":"not found"}|})
   | `GET, "/health" -> json_response ~status:`OK {|{"status":"ok"}|}
   | `GET, "/version" ->
     json_response ~status:`OK (Printf.sprintf {|{"version":"%s"}|} version)
+  | `GET, path ->
+    (match
+       ( parse_system_resource_event_path path
+       , parse_service_path path
+       , parse_service_event_path path )
+     with
+     | Some kind, _, _ -> handle_events_system_resource system ~kind
+     | _, Some unit, _ -> handle_service_page systemd ~unit
+     | _, _, Some (unit, "status") -> handle_events_service_status systemd ~unit
+     | _, _, Some (unit, "logs") -> handle_events_service_logs systemd ~unit
+     | _ -> json_response ~status:`Not_found {|{"error":"not found"}|})
   | _ -> json_response ~status:`Not_found {|{"error":"not found"}|}
 ;;
 
-let create_git_source () =
+let use_fake_data_source () =
   match Sys.getenv "AFFINEUR_DATA_SOURCE" with
-  | Some "fake" ->
+  | Some "fake" -> true
+  | _ -> false
+;;
+
+let create_git_source () =
+  if use_fake_data_source ()
+  then (
     printf "data source: fake\n%!";
-    Git_fake.create ()
-  | _ ->
+    Git_fake.create ())
+  else (
     let repo_path = Sys.getenv "REPO_PATH" |> Option.value ~default:"/etc/nixos" in
     printf "data source: git (%s)\n%!" repo_path;
-    Git_real.create ~repo_path
+    Git_real.create ~repo_path)
 ;;
 
 let create_systemd_source () =
-  match Sys.getenv "AFFINEUR_DATA_SOURCE" with
-  | Some "fake" -> Systemd_fake.create ()
-  | _ -> Systemd_real.create ()
+  if use_fake_data_source () then Systemd_fake.create () else Systemd_real.create ()
 ;;
 
 let create_system_source () =
-  match Sys.getenv "AFFINEUR_DATA_SOURCE" with
-  | Some "fake" -> System_fake.create ()
-  | _ -> System_real.create ()
+  if use_fake_data_source () then System_fake.create () else System_real.create ()
 ;;
 
 let is_expected_client_disconnect exn =
