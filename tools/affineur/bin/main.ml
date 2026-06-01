@@ -57,7 +57,7 @@ let style =
       --background: oklch(0.08 0.01 240);
       --foreground: oklch(0.85 0.15 142);
       --secondary-foreground: oklch(0.7 0.12 142);
-      --muted-foreground: oklch(0.55 0.08 142);
+      --muted-foreground: oklch(0.62 0.08 142);
       --border: oklch(0.25 0.05 142);
       --terminal-green: oklch(0.75 0.2 142);
       --terminal-amber: oklch(0.7 0.18 80);
@@ -142,6 +142,22 @@ let style =
     }
     .crt-flicker { animation: flicker 0.15s infinite; }
 
+    @media (prefers-reduced-motion: reduce) {
+      .crt-flicker { animation: none; }
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
     .page {
       max-width: 56rem;
       margin: 0 auto;
@@ -179,9 +195,16 @@ let style =
     }
     a {
       color: inherit;
-      text-decoration: none;
+      text-decoration: underline;
+      text-decoration-thickness: 0.08em;
+      text-underline-offset: 0.18em;
     }
     a:hover { color: var(--foreground); }
+    a:focus-visible,
+    button:focus-visible {
+      outline: 2px solid var(--terminal-cyan);
+      outline-offset: 3px;
+    }
     .breadcrumb {
       display: flex;
       flex-wrap: wrap;
@@ -199,6 +222,10 @@ let style =
     }
     .service .name { font-weight: 700; color: var(--foreground); }
     .service .name a { color: var(--foreground); }
+    .service-state {
+      color: var(--muted-foreground);
+      font-size: 0.82rem;
+    }
 
     .state-active { color: var(--terminal-green); }
     .state-failed { color: var(--terminal-red); }
@@ -250,9 +277,7 @@ let style =
       padding: 1rem 1.1rem;
       border: 1px solid var(--border);
       border-radius: 6px;
-      background:
-        linear-gradient(180deg, rgba(112, 255, 166, 0.035), rgba(255, 255, 255, 0.012)),
-        rgba(0, 0, 0, 0.18);
+      background: rgba(0, 0, 0, 0.18);
     }
     .resource-heading {
       display: flex;
@@ -265,6 +290,11 @@ let style =
       letter-spacing: 0.12em;
       text-transform: uppercase;
       text-shadow: 0 0 5px var(--secondary-foreground), 0 0 10px var(--secondary-foreground);
+    }
+    .resource-heading h3 {
+      margin: 0;
+      font: inherit;
+      letter-spacing: inherit;
     }
     .resource-heading .stamp {
       color: var(--muted-foreground);
@@ -456,6 +486,10 @@ let style =
       border-radius: 6px;
       background: rgba(0, 0, 0, 0.28);
     }
+    systemd-log-stream:focus-visible {
+      outline: 2px solid var(--terminal-cyan);
+      outline-offset: 3px;
+    }
     .log-line {
       white-space: pre-wrap;
       overflow-wrap: anywhere;
@@ -519,7 +553,9 @@ customElements.define("live-resource-card", class extends HTMLElement {
   }
   renderToggle() {
     if (!this.toggle) return;
+    const label = this.toggle.dataset.liveLabel || "resource";
     this.toggle.setAttribute("aria-pressed", String(this.paused));
+    this.toggle.setAttribute("aria-label", this.paused ? `Resume ${label} updates` : `Pause ${label} updates`);
     this.toggle.textContent = this.paused ? "Paused" : "Live";
     this.toggle.title = this.paused ? "Resume live updates" : "Pause live updates";
   }
@@ -634,25 +670,26 @@ let css_response ~status body =
   Server.respond_string ~status ~headers body
 ;;
 
-let page_shell ~main =
+let page_shell ~title ~main =
   sprintf
     {|<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>cheesegrater</title>
+  <title>%s</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="%s">
 </head>
 <body class="crt-flicker">
-  <div class="page">%s</div>
+  <main class="page">%s</main>
   <div class="crt-overlay"></div>
   <script src="%s" defer></script>
 </body>
 </html>|}
+    (escape title)
     (asset_path "/style.css")
     main
     (asset_path "/app.js")
@@ -660,7 +697,7 @@ let page_shell ~main =
 
 (* Section header: uppercase glowing title, matching the SPA's section dividers. *)
 let section_header title =
-  sprintf {|<div class="section-header"><span>%s</span></div>|} (escape title)
+  sprintf {|<h2 class="section-header"><span>%s</span></h2>|} (escape title)
 ;;
 
 type hardware_item =
@@ -741,7 +778,10 @@ let resource_panel ~heading ?stamp ?src hardware ~usage =
     | Some src ->
       ( "live-resource-card"
       , sprintf {| src="%s"|} (escape src)
-      , {|<button type="button" class="live-toggle" data-live-toggle aria-pressed="false">Live</button>|}
+      , sprintf
+          {|<button type="button" class="live-toggle" data-live-toggle data-live-label="%s" aria-label="Pause %s updates" aria-pressed="false">Live</button>|}
+          (escape heading)
+          (escape heading)
       )
     | None -> "section", "", ""
   in
@@ -753,7 +793,7 @@ let resource_panel ~heading ?stamp ?src hardware ~usage =
   in
   sprintf
     {|<%s class="resource-panel"%s>
-      <div class="resource-heading"><span>%s</span><span class="resource-actions">%s%s</span></div>
+      <div class="resource-heading"><h3>%s</h3><span class="resource-actions">%s%s</span></div>
       <div class="resource-grid">%s</div>
     </%s>|}
     tag
@@ -778,7 +818,7 @@ let error_block msg = sprintf {|<div class="error">Error: %s</div>|} (escape msg
 let progress_bar ~percent =
   let percent = Int.max 0 (Int.min 100 percent) in
   sprintf
-    {|<span class="bar" style="--percent:%d"><span class="track-edge">[ </span><span class="filled"></span><span class="empty"></span><span class="track-edge"> ]</span></span>|}
+    {|<span class="bar" style="--percent:%d" aria-hidden="true"><span class="track-edge">[ </span><span class="filled"></span><span class="empty"></span><span class="track-edge"> ]</span></span>|}
     percent
 ;;
 
@@ -811,10 +851,12 @@ let render_service
   =
   let sc = state_class active_state in
   sprintf
-    {|<div class="service"><span class="dot state-%s"></span><span class="name"><a href="%s">%s</a></span></div>|}
+    {|<div class="service"><span class="dot state-%s" aria-hidden="true"></span><span class="name"><a href="%s">%s</a></span><span class="service-state state-%s">%s</span></div>|}
     sc
     (escape (service_path name))
     (escape name)
+    sc
+    (escape active_state)
 ;;
 
 let render_result result ~f =
@@ -859,7 +901,7 @@ let render_unit_info
     {|<div class="unit-panel bg-%s">
       <div class="unit-summary">
         <div>
-          <div class="unit-heading"><span class="dot state-%s"></span><span>%s</span></div>
+          <div class="unit-heading"><span class="dot state-%s" aria-hidden="true"></span><span>%s</span></div>
           <div class="unit-description">%s</div>
         </div>
         <span class="badge state-%s">%s</span>
@@ -904,7 +946,9 @@ let render_disk_row { System.mount; size; used; avail; use_percent } =
    share the same "graphics". *)
 let labeled_bar ~label ~percent =
   sprintf
-    {|<div class="output"><span class="bright output-label">%s</span>%s<span class="bright output-percent">%d%%</span></div>|}
+    {|<div class="output"><span class="sr-only">%s usage %d percent</span><span class="bright output-label" aria-hidden="true">%s</span>%s<span class="bright output-percent" aria-hidden="true">%d%%</span></div>|}
+    (escape label)
+    percent
     (escape label)
     (progress_bar ~percent)
     percent
@@ -932,7 +976,7 @@ let render_memory_usage { System.total; used; free; use_percent = mem_use_percen
 
 let render_storage_usage disks =
   let df_header =
-    {|<tr><th>MOUNT</th><th class="num">SIZE</th><th class="num">USED</th><th class="num">AVAIL</th><th class="num">USE%</th></tr>|}
+    {|<caption class="sr-only">Storage usage by mount point</caption><tr><th>MOUNT</th><th class="num">SIZE</th><th class="num">USED</th><th class="num">AVAIL</th><th class="num">USE%</th></tr>|}
   in
   let rows = String.concat (List.map disks ~f:render_disk_row) in
   sprintf {|<div class="df-wrap"><table class="df">%s%s</table></div>|} df_header rows
@@ -993,7 +1037,7 @@ let footer_fragment ?uptime () =
     | None -> utc_now ()
   in
   sprintf
-    {|<div class="footer"><span class="dim">[ </span><span class="name">%s</span><span class="dim"> ]</span></div>|}
+    {|<footer class="footer"><span class="dim">[ </span><span class="name">%s</span><span class="dim"> ]</span></footer>|}
     (escape status)
 ;;
 
@@ -1030,34 +1074,39 @@ let handle_index (git : Git.t) (systemd : Systemd.t) (system : System.t) =
       ; live_footer ?uptime ()
       ]
   in
-  html_response ~status:`OK (page_shell ~main)
+  html_response ~status:`OK (page_shell ~title:"cheesegrater" ~main)
 ;;
 
 let handle_service_page (systemd : Systemd.t) ~unit =
   let%bind service = systemd.service ~unit in
   match service with
-  | Error msg -> html_response ~status:`Not_found (page_shell ~main:(error_block msg))
+  | Error msg ->
+    html_response
+      ~status:`Not_found
+      (page_shell ~title:"Service not found | cheesegrater" ~main:(error_block msg))
   | Ok service ->
     let main =
       String.concat
         [ sprintf
-            {|<nav class="breadcrumb"><a href="/">cheesegrater</a><span>/</span><span class="current">%s</span></nav>|}
+            {|<nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">cheesegrater</a><span aria-hidden="true">/</span><span class="current" aria-current="page">%s</span></nav>|}
             (escape service.name)
         ; sprintf {|<h1 class="title">%s</h1>|} (escape service.name)
         ; section_header "UNIT STATUS"
         ; sprintf
-            {|<systemd-unit-info src="%s">%s</systemd-unit-info>|}
+            {|<systemd-unit-info src="%s" aria-live="polite">%s</systemd-unit-info>|}
             (escape (event_path "status" service.name))
             (render_unit_info service)
         ; section_header "JOURNAL"
         ; prompt_body [ prompt_line (sprintf "journalctl -u %s -n 100 -f -o short-iso" service.name) ]
         ; sprintf
-            {|<systemd-log-stream src="%s"><div class="log-lines"><div class="dim" data-log-placeholder>connecting to journal...</div></div></systemd-log-stream>|}
+            {|<systemd-log-stream src="%s" role="log" aria-label="Journal output" tabindex="0"><div class="log-lines"><div class="dim" data-log-placeholder>connecting to journal...</div></div></systemd-log-stream>|}
             (escape (event_path "logs" service.name))
         ; live_footer ()
         ]
     in
-    html_response ~status:`OK (page_shell ~main)
+    html_response
+      ~status:`OK
+      (page_shell ~title:(sprintf "%s | cheesegrater" service.name) ~main)
 ;;
 
 let read_system_resource_usage (system : System.t) ~kind =
