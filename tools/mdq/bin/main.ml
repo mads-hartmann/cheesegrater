@@ -52,8 +52,13 @@ let render_meta_links ~key ~css_class items =
 
 let style =
   {|
-    :root { --fg: #27272a; --muted: #71717a; --accent: #2563eb; --border: #e4e4e7; --bg: #fafafa; --side: #f4f4f5; }
-    * { box-sizing: border-box; }
+    :root { --fg: #27272a; --muted: #71717a; --accent: #2563eb; --border: #e4e4e7; --bg: #fafafa; --side: #f4f4f5; --scrollbar-track: #f4f4f5; --scrollbar-thumb: #c4c4cc; --scrollbar-thumb-hover: #2563eb; }
+    * { box-sizing: border-box; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track); scrollbar-width: thin; }
+    *::-webkit-scrollbar { width: 0.7rem; height: 0.7rem; }
+    *::-webkit-scrollbar-track { background: var(--scrollbar-track); border-left: 1px solid var(--border); }
+    *::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border: 2px solid var(--scrollbar-track); border-radius: 999px; }
+    *::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
+    *::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
     body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; line-height: 1.6; }
     .layout { display: flex; min-height: 100vh; }
     .sidebar { width: 16rem; flex: 0 0 auto; background: var(--side); border-right: 1px solid var(--border); padding: 1.5rem 1.25rem; }

@@ -58,9 +58,53 @@ let style =
       --terminal-red: oklch(0.6 0.2 25);
       --terminal-cyan: oklch(0.7 0.12 200);
       --scanline: rgba(0, 0, 0, 0.1);
+      --scrollbar-track: oklch(0.11 0.015 240);
+      --scrollbar-thumb: oklch(0.34 0.08 142);
+      --scrollbar-thumb-hover: oklch(0.48 0.13 142);
     }
 
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      scrollbar-width: thin;
+    }
+
+    *::-webkit-scrollbar {
+      width: 0.75rem;
+      height: 0.75rem;
+    }
+
+    *::-webkit-scrollbar-track {
+      background:
+        repeating-linear-gradient(
+          0deg,
+          transparent,
+          transparent 2px,
+          var(--scanline) 2px,
+          var(--scanline) 4px
+        ),
+        var(--scrollbar-track);
+      border: 1px solid rgba(112, 255, 166, 0.08);
+    }
+
+    *::-webkit-scrollbar-thumb {
+      background:
+        linear-gradient(180deg, rgba(112, 255, 166, 0.3), rgba(112, 255, 166, 0.08)),
+        var(--scrollbar-thumb);
+      border: 2px solid var(--scrollbar-track);
+      border-radius: 0;
+      box-shadow: 0 0 6px rgba(112, 255, 166, 0.28);
+    }
+
+    *::-webkit-scrollbar-thumb:hover {
+      background:
+        linear-gradient(180deg, rgba(112, 255, 166, 0.42), rgba(112, 255, 166, 0.12)),
+        var(--scrollbar-thumb-hover);
+    }
+
+    *::-webkit-scrollbar-corner {
+      background: var(--scrollbar-track);
+    }
 
     html, body {
       margin: 0;
