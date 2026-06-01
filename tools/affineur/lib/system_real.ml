@@ -3,6 +3,32 @@ open! Async
 
 (* Pretty uptime string, e.g. "up 14 days, 7 hours, 23 minutes". Falls back to
    computing from /proc/uptime if the `uptime` binary is unavailable. *)
+let fields line =
+  String.split line ~on:' ' |> List.filter ~f:(fun field -> not (String.is_empty field))
+;;
+
+let percent ~part ~total =
+  if total <= 0
+  then 0
+  else Int.of_float (Float.round_nearest (100. *. Float.of_int part /. Float.of_int total))
+;;
+
+let uptime_from_seconds seconds =
+  let total = Int.of_float seconds in
+  let days = total / 86400 in
+  let hours = total % 86400 / 3600 in
+  let minutes = total % 3600 / 60 in
+  Printf.sprintf "up %d days, %d hours, %d minutes" days hours minutes
+;;
+
+let read_uptime_from_proc contents =
+  contents
+  |> fields
+  |> List.hd
+  |> Option.bind ~f:Float.of_string_opt
+  |> Option.value_map ~default:"unknown" ~f:uptime_from_seconds
+;;
+
 let read_uptime () =
   let%bind result = Process.run ~prog:"uptime" ~args:[ "--pretty" ] () in
   match result with
@@ -11,18 +37,7 @@ let read_uptime () =
     let%map contents = try_with (fun () -> Reader.file_contents "/proc/uptime") in
     (match contents with
      | Error _ -> "unknown"
-     | Ok s ->
-       (match String.split s ~on:' ' with
-        | first :: _ ->
-          (match Float.of_string_opt first with
-           | Some seconds ->
-             let total = Int.of_float seconds in
-             let days = total / 86400 in
-             let hours = total % 86400 / 3600 in
-             let minutes = total % 3600 / 60 in
-             Printf.sprintf "up %d days, %d hours, %d minutes" days hours minutes
-           | None -> "unknown")
-        | [] -> "unknown"))
+     | Ok s -> read_uptime_from_proc s)
 ;;
 
 (* The CPU lines in /proc/stat. The first ("cpu ...") is the aggregate; the
@@ -39,10 +54,7 @@ let read_cpu_lines () =
     |> List.filter_map ~f:(fun line ->
       if not (String.is_prefix line ~prefix:"cpu") then None
       else (
-        let fields =
-          String.split line ~on:' ' |> List.filter ~f:(fun f -> not (String.is_empty f))
-        in
-        match fields with
+        match fields line with
         | label :: rest ->
           let nums = List.filter_map rest ~f:Int.of_string_opt in
           if List.length nums >= 5 then Some (label, nums) else None
@@ -64,7 +76,7 @@ let busy_percent first second =
   then 0
   else (
     let busy = total_delta - idle_delta in
-    Int.of_float (Float.round_nearest (100. *. Float.of_int busy /. Float.of_int total_delta)))
+    percent ~part:busy ~total:total_delta)
 ;;
 
 (* Sample /proc/stat twice a short interval apart and report the aggregate busy
@@ -126,10 +138,7 @@ let parse_df output =
   |> List.tl
   |> Option.value ~default:[]
   |> List.filter_map ~f:(fun line ->
-    let fields =
-      String.split line ~on:' ' |> List.filter ~f:(fun f -> not (String.is_empty f))
-    in
-    match List.rev fields with
+    match List.rev (fields line) with
     | mount :: use_percent :: avail :: used :: size :: _ ->
       let use_percent =
         String.chop_suffix use_percent ~suffix:"%"
@@ -173,10 +182,7 @@ let read_disks () =
 let parse_free output =
   String.split_lines output
   |> List.find_map ~f:(fun line ->
-    let fields =
-      String.split line ~on:' ' |> List.filter ~f:(fun f -> not (String.is_empty f))
-    in
-    match fields with
+    match fields line with
     | label :: total :: used :: free :: _ when String.equal label "Mem:" ->
       Some (total, used, free)
     | _ -> None)
@@ -203,7 +209,7 @@ let read_memory_percent () =
     (match field "MemTotal", field "MemAvailable" with
      | Some total, Some available when total > 0 ->
        let used = total - available in
-       Int.of_float (Float.round_nearest (100. *. Float.of_int used /. Float.of_int total))
+       percent ~part:used ~total
      | _ -> 0)
 ;;
 

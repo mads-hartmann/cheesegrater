@@ -32,9 +32,11 @@ let parse_show output =
 
 let service_of_map ~fallback_name map =
   let get key ~default =
-    match Map.find map key with
-    | Some "" | None -> default
-    | Some v -> v
+    Map.find map key
+    |> Option.bind ~f:(function
+      | "" -> None
+      | value -> Some value)
+    |> Option.value ~default
   in
   let name = get "Id" ~default:fallback_name in
   { Systemd.name
