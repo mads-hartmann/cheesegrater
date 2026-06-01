@@ -225,11 +225,16 @@ let create () : System.t =
   let memory = read_memory in
   let disks = read_disks in
   let info () =
-    let%bind uptime = uptime () in
-    let%bind cpu_percent, cpu_per_core = cpu_usage () in
-    let%bind cpu_model, cpu_cores = read_cpu_model () in
-    let%bind memory_result = memory () in
-    let%map disks_result = disks () in
+    let uptime_d = uptime () in
+    let cpu_usage_d = cpu_usage () in
+    let cpu_model_d = read_cpu_model () in
+    let memory_d = memory () in
+    let disks_d = disks () in
+    let%bind uptime = uptime_d in
+    let%bind cpu_percent, cpu_per_core = cpu_usage_d in
+    let%bind cpu_model, cpu_cores = cpu_model_d in
+    let%bind memory_result = memory_d in
+    let%map disks_result = disks_d in
     match memory_result, disks_result with
     | Error msg, _ -> Error msg
     | _, Error msg -> Error msg
