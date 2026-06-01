@@ -1155,6 +1155,10 @@ let create_system_source () =
   | _ -> System_real.create ()
 ;;
 
+let is_expected_client_disconnect exn =
+  Exn.to_string exn |> String.is_substring ~substring:"writer fd unexpectedly closed"
+;;
+
 let () =
   let port =
     Sys.getenv "PORT" |> Option.map ~f:Int.of_string |> Option.value ~default:8080
@@ -1164,10 +1168,14 @@ let () =
   let system = create_system_source () in
   (* Log per-connection errors instead of raising: a browser aborting a request
      mid-response closes the socket and surfaces as a writer exception; with
-     [`Raise] that single broken connection would take down the whole server. *)
+     [`Raise] that single broken connection would take down the whole server.
+     SSE endpoints reconnect routinely, so suppress the expected closed-writer
+     exception while preserving logs for unexpected handler failures. *)
   let on_handler_error =
     `Call
-      (fun _addr exn -> eprintf "[affineur] connection error: %s\n%!" (Exn.to_string exn))
+      (fun _addr exn ->
+        if not (is_expected_client_disconnect exn)
+        then eprintf "[affineur] connection error: %s\n%!" (Exn.to_string exn))
   in
   let _server =
     Server.create
