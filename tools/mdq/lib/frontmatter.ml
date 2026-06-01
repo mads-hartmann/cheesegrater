@@ -111,15 +111,15 @@ let split md : t * string =
 
 (* The value of a field by key, if present. Used to let frontmatter override
    the derived page title. *)
-let find (t : t) ~key =
-  List.find_map t ~f:(fun field ->
-    if String.equal field.key key then Some field.value else None)
+let find_field (t : t) ~key =
+  List.find t ~f:(fun field -> String.equal field.key key)
+;;
+
+let find t ~key = Option.map (find_field t ~key) ~f:(fun field -> field.value)
 ;;
 
 (* The individual items of a field by key, or [[]] if the field is absent. Used
    to enumerate a page's [tags] and [type] for browsing. *)
-let items (t : t) ~key =
-  List.find_map t ~f:(fun field ->
-    if String.equal field.key key then Some field.items else None)
-  |> Option.value ~default:[]
+let items t ~key =
+  Option.value_map (find_field t ~key) ~default:[] ~f:(fun field -> field.items)
 ;;
