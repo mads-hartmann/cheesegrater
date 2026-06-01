@@ -50,11 +50,13 @@ Use `Option.value`, `Option.value_map`, `Option.bind`, `Result.map`, and
 `Result.bind` where they improve readability. Keep explicit matches when they
 make branching clearer.
 
-### Monadic Syntax
+### Jane Street PPX Monadic Syntax
 
 Look for deeply nested matches on `Result`, `Option`, `Deferred`, or project
-monads. Prefer established local syntax such as `let%bind`, `let%map`, `let*`,
-or `let+` when already used in the project.
+monads. In this repo, prefer the Jane Street PPX forms already enabled by
+`ppx_jane`, such as `let%bind`, `let%map`, `match%bind`, and `match%map`.
+Do not introduce binding operators such as `let*` or `let+` unless the
+surrounding code already uses them.
 
 ### Pattern Matching vs Conditionals
 
