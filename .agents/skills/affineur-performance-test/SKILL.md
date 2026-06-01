@@ -22,15 +22,15 @@ curl -sf http://localhost:8080/health
 3. Run load tests with `oha` from the affineur dev shell:
 
 ```bash
-nix develop .#affineur --command oha --no-tui --no-color -n 3000 -c 100 -t 10s http://localhost:8080/
-nix develop .#affineur --command oha --no-tui --no-color -n 3000 -c 100 -t 10s http://localhost:8080/services/affineur.service
+nix develop .#affineur --command oha --no-tui -n 3000 -c 100 -t 10s http://localhost:8080/
+nix develop .#affineur --command oha --no-tui -n 3000 -c 100 -t 10s http://localhost:8080/services/affineur.service
 ```
 
 4. For final verification after a fix, run a larger pass:
 
 ```bash
-nix develop .#affineur --command oha --no-tui --no-color -n 10000 -c 100 -t 10s http://localhost:8080/
-nix develop .#affineur --command oha --no-tui --no-color -n 10000 -c 100 -t 10s http://localhost:8080/services/affineur.service
+nix develop .#affineur --command oha --no-tui -n 10000 -c 100 -t 10s http://localhost:8080/
+nix develop .#affineur --command oha --no-tui -n 10000 -c 100 -t 10s http://localhost:8080/services/affineur.service
 ```
 
 5. Capture the important output in the final summary or PR description:

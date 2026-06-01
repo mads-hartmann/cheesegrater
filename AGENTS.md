@@ -27,7 +27,7 @@ The `docs/` directory explains the hardware and setup in detail:
 
 ## Tooling
 
-- **Formatter**: `nixfmt-rfc-style` — all `.nix` files must be formatted with it
+- **Formatter**: `nixfmt` — all `.nix` files must be formatted with it
 - **Linter**: `statix` — enforces idiomatic Nix patterns (config in `statix.toml`)
 - **Pre-commit hooks**: managed via `git-hooks.nix`; run `nix develop` to install them
 
