@@ -33,4 +33,10 @@ type info =
   ; disks : mount list
   }
 
-type t = { info : unit -> (info, string) Result.t Deferred.t }
+type t =
+  { info : unit -> (info, string) Result.t Deferred.t
+  ; uptime : unit -> string Deferred.t
+  ; cpu_usage : unit -> (int * int list) Deferred.t
+  ; memory : unit -> (memory, string) Result.t Deferred.t
+  ; disks : unit -> (mount list, string) Result.t Deferred.t
+  }
