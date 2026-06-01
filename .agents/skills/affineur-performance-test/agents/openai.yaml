@@ -1,7 +1,0 @@
-interface:
-  display_name: "Affineur Performance Test"
-  short_description: "Run affineur load tests with oha"
-  default_prompt: "Use $affineur-performance-test to benchmark affineur and summarize the latency, throughput, and payload-size results."
-
-policy:
-  allow_implicit_invocation: true
