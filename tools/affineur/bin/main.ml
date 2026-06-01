@@ -43,9 +43,7 @@ let utc_now () =
   |> String.substr_replace_all ~pattern:"T" ~with_:" "
   |> fun s ->
   (* Drop the sub-second and offset suffix, keep "YYYY-MM-DD HH:MM:SS". *)
-  (match String.lsplit2 s ~on:'.' with
-   | Some (head, _) -> head
-   | None -> s)
+  Option.value_map (String.lsplit2 s ~on:'.') ~default:s ~f:fst
   ^ " UTC"
 ;;
 
@@ -738,25 +736,31 @@ let render_probes { slot = _; title = _; probes } =
 ;;
 
 let resource_panel ~heading ?stamp ?src hardware ~usage =
+  let tag, src_attr, toggle_html =
+    match src with
+    | Some src ->
+      ( "live-resource-card"
+      , sprintf {| src="%s"|} (escape src)
+      , {|<button type="button" class="live-toggle" data-live-toggle aria-pressed="false">Live</button>|}
+      )
+    | None -> "section", "", ""
+  in
+  let stamp_html =
+    Option.value_map
+      stamp
+      ~default:""
+      ~f:(fun stamp -> sprintf {|<span class="stamp">%s</span>|} (escape stamp))
+  in
   sprintf
     {|<%s class="resource-panel"%s>
       <div class="resource-heading"><span>%s</span><span class="resource-actions">%s%s</span></div>
       <div class="resource-grid">%s</div>
     </%s>|}
-    (match src with
-     | Some _ -> "live-resource-card"
-     | None -> "section")
-    (match src with
-     | Some src -> sprintf {| src="%s"|} (escape src)
-     | None -> "")
+    tag
+    src_attr
     (escape heading)
-    (match stamp with
-     | Some stamp -> sprintf {|<span class="stamp">%s</span>|} (escape stamp)
-     | None -> "")
-    (match src with
-     | Some _ ->
-       {|<button type="button" class="live-toggle" data-live-toggle aria-pressed="false">Live</button>|}
-     | None -> "")
+    stamp_html
+    toggle_html
     (String.concat
        [ render_hardware hardware
        ; sprintf
@@ -764,9 +768,7 @@ let resource_panel ~heading ?stamp ?src hardware ~usage =
            usage
        ; render_probes hardware
        ])
-    (match src with
-     | Some _ -> "live-resource-card"
-     | None -> "section")
+    tag
 ;;
 
 let error_block msg = sprintf {|<div class="error">Error: %s</div>|} (escape msg)
@@ -815,9 +817,14 @@ let render_service
     (escape name)
 ;;
 
-let render_services = function
+let render_result result ~f =
+  match result with
+  | Ok value -> f value
   | Error msg -> error_block msg
-  | Ok services -> String.concat (List.map services ~f:render_service)
+;;
+
+let render_services result =
+  render_result result ~f:(fun services -> String.concat (List.map services ~f:render_service))
 ;;
 
 let unit_kv key value =
@@ -877,9 +884,7 @@ let render_unit_info
        ])
 ;;
 
-let render_unit_info_result = function
-  | Error msg -> error_block msg
-  | Ok service -> render_unit_info service
+let render_unit_info_result result = render_result result ~f:render_unit_info
 ;;
 
 let render_log_line line = sprintf {|<div class="log-line">%s</div>|} (escape line)
@@ -1062,14 +1067,10 @@ let read_system_resource_usage (system : System.t) ~kind =
     render_cpu_usage ~cpu_percent ~cpu_per_core
   | "memory" ->
     let%map memory = system.memory () in
-    (match memory with
-     | Ok memory -> render_memory_usage memory
-     | Error msg -> error_block msg)
+    render_result memory ~f:render_memory_usage
   | "storage" ->
     let%map disks = system.disks () in
-    (match disks with
-     | Ok disks -> render_storage_usage disks
-     | Error msg -> error_block msg)
+    render_result disks ~f:render_storage_usage
   | _ -> return (error_block "unknown system resource")
 ;;
 
@@ -1127,23 +1128,23 @@ let handle_events_service_logs (systemd : Systemd.t) ~unit =
     Server.respond_with_pipe ~headers:sse_headers reader
 ;;
 
-let parse_service_path path =
-  match String.chop_prefix path ~prefix:"/services/" with
+let path_segments_after ~prefix path =
+  match String.chop_prefix path ~prefix with
   | None -> None
   | Some "" -> None
-  | Some rest ->
-    (match String.split rest ~on:'/' with
-     | [ unit ] -> Some (Uri.pct_decode unit)
-     | _ -> None)
+  | Some rest -> Some (String.split rest ~on:'/')
+;;
+
+let parse_service_path path =
+  match path_segments_after ~prefix:"/services/" path with
+  | Some [ unit ] -> Some (Uri.pct_decode unit)
+  | _ -> None
 ;;
 
 let parse_service_event_path path =
-  match String.chop_prefix path ~prefix:"/events/services/" with
-  | None -> None
-  | Some rest ->
-    (match String.split rest ~on:'/' with
-     | [ unit; kind ] -> Some (Uri.pct_decode unit, kind)
-     | _ -> None)
+  match path_segments_after ~prefix:"/events/services/" path with
+  | Some [ unit; kind ] -> Some (Uri.pct_decode unit, kind)
+  | _ -> None
 ;;
 
 let parse_system_resource_event_path path =
@@ -1179,9 +1180,7 @@ let handler git systemd system ~body:_ _sock req =
 ;;
 
 let use_fake_data_source () =
-  match Sys.getenv "AFFINEUR_DATA_SOURCE" with
-  | Some "fake" -> true
-  | _ -> false
+  Sys.getenv "AFFINEUR_DATA_SOURCE" |> Option.exists ~f:(String.equal "fake")
 ;;
 
 let create_git_source () =

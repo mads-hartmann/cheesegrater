@@ -49,9 +49,11 @@ let create () : Systemd.t =
   let service ~unit =
     let%map services = services () in
     Result.bind services ~f:(fun services ->
-      match List.find services ~f:(fun service -> String.( = ) service.name unit) with
-      | Some service -> Ok service
-      | None -> Error (sprintf "unknown or unsupported unit: %s" unit))
+      services
+      |> List.find ~f:(fun service -> String.( = ) service.name unit)
+      |> Option.value_map
+           ~default:(Error (sprintf "unknown or unsupported unit: %s" unit))
+           ~f:Result.return)
   in
   let logs ~unit =
     let reader, writer = Pipe.create () in
