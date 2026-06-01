@@ -60,7 +60,10 @@
           dontDetectOcamlConflicts = true;
           buildInputs =
             import ./tools/affineur/deps.nix ocamlPackages
-            ++ [ pkgs.watchexec ]
+            ++ (with pkgs; [
+              oha
+              watchexec
+            ])
             ++ (with ocamlPackages; [
               ocaml
               dune_3
