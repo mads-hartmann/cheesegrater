@@ -73,7 +73,7 @@ let stream_logs ~journalctl unit =
   let%map result =
     Process.create
       ~prog:journalctl
-      ~args:[ "-u"; unit; "-n"; "100"; "-f"; "--no-pager"; "-o"; "short-iso" ]
+      ~args:[ "-u"; unit; "-n"; "0"; "-f"; "--no-pager"; "-o"; "short-iso" ]
       ()
   in
   match result with
