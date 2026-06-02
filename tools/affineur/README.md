@@ -16,7 +16,7 @@ the system-resources section live.
 - `GET /app.js` — the live custom elements that subscribe to SSE streams
 - `GET /events/system/<cpu|memory|storage>` — Server-Sent Events streams that push updated resource usage fragments once per second
 - `GET /events/services/<unit>/status` — Server-Sent Events stream that pushes updated unit status
-- `GET /events/services/<unit>/logs` — Server-Sent Events stream of `journalctl -u <unit> -n 100 -f -o short-iso`
+- `GET /events/services/<unit>/logs` — Server-Sent Events stream of `journalctl -u <unit> -n 0 -f -o short-iso`
 - `GET /health` — returns `200 OK` with `{"status":"ok"}`
 - `GET /version` — returns `200 OK` with `{"version":"<version>"}`
 

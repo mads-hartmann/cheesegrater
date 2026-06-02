@@ -589,6 +589,13 @@ let sse_event html =
   String.concat ~sep:"\n" data_lines ^ "\n\n"
 ;;
 
+let sse_comment comment =
+  let comment_lines =
+    String.split_lines comment |> List.map ~f:(fun line -> ": " ^ line)
+  in
+  String.concat ~sep:"\n" comment_lines ^ "\n\n"
+;;
+
 let sse_headers =
   Cohttp.Header.of_list
     [ "content-type", "text/event-stream"
@@ -600,7 +607,8 @@ let sse_headers =
 let stream_sse ?(delay = Time_float.Span.of_sec 1.) render =
   let reader, writer = Pipe.create () in
   don't_wait_for
-    (let rec loop () =
+    (let%bind () = Pipe.write_if_open writer (sse_comment "connected") in
+     let rec loop () =
        if Pipe.is_closed writer
        then return ()
        else (
@@ -1050,9 +1058,9 @@ let handle_service_page (systemd : Systemd.t) ~unit =
             (escape (event_path "status" service.name))
             (render_unit_info service)
         ; section_header "JOURNAL"
-        ; prompt_body [ prompt_line (sprintf "journalctl -u %s -n 100 -f -o short-iso" service.name) ]
+        ; prompt_body [ prompt_line (sprintf "journalctl -u %s -n 0 -f -o short-iso" service.name) ]
         ; sprintf
-            {|<systemd-log-stream src="%s"><div class="log-lines"><div class="dim" data-log-placeholder>connecting to journal...</div></div></systemd-log-stream>|}
+            {|<systemd-log-stream src="%s"><div class="log-lines"><div class="dim" data-log-placeholder>loading logs...</div></div></systemd-log-stream>|}
             (escape (event_path "logs" service.name))
         ; live_footer ()
         ]
@@ -1101,31 +1109,45 @@ let handle_events_service_status (systemd : Systemd.t) ~unit =
 ;;
 
 let handle_events_service_logs (systemd : Systemd.t) ~unit =
-  match%bind systemd.logs ~unit with
-  | Error msg ->
+  if not (List.mem Systemd.deployed_units unit ~equal:String.equal)
+  then
     json_response
       ~status:`Not_found
-      (Yojson.Safe.to_string (`Assoc [ "error", `String msg ]))
-  | Ok logs ->
+      (Yojson.Safe.to_string
+         (`Assoc [ "error", `String (sprintf "unknown or unsupported unit: %s" unit) ]))
+  else (
     let reader, writer = Pipe.create () in
     don't_wait_for
-      (let rec loop () =
-         if Pipe.is_closed writer
-         then return ()
-         else (
-           match%bind Pipe.read logs with
-           | `Eof -> return ()
-           | `Ok line ->
-             let%bind () = Pipe.write_if_open writer (sse_event (render_log_line line)) in
-             loop ())
+      (let%bind () = Pipe.write_if_open writer (sse_comment "connected") in
+       let%bind () =
+         Pipe.write_if_open
+           writer
+           (sse_event
+              {|<div class="dim" data-log-placeholder>waiting for new journal entries...</div>|})
        in
-       let%bind () = loop () in
-       Pipe.close writer;
-       return ());
-    don't_wait_for
-      (let%map () = Pipe.closed writer in
-       Pipe.close_read logs);
-    Server.respond_with_pipe ~headers:sse_headers reader
+       match%bind systemd.logs ~unit with
+       | Error msg ->
+         let%bind () = Pipe.write_if_open writer (sse_event (error_block msg)) in
+         Pipe.close writer;
+         return ()
+       | Ok logs ->
+         don't_wait_for
+           (let%map () = Pipe.closed writer in
+            Pipe.close_read logs);
+         let rec loop () =
+           if Pipe.is_closed writer
+           then return ()
+           else (
+             match%bind Pipe.read logs with
+             | `Eof -> return ()
+             | `Ok line ->
+               let%bind () = Pipe.write_if_open writer (sse_event (render_log_line line)) in
+               loop ())
+         in
+         let%bind () = loop () in
+         Pipe.close writer;
+         return ());
+    Server.respond_with_pipe ~headers:sse_headers reader)
 ;;
 
 let path_segments_after ~prefix path =
