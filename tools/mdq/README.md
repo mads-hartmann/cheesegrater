@@ -1,28 +1,25 @@
 # mdq
 
-> Short for "markdown query" — a small browser for folders of markdown.
+> Short for "markdown query" — a small browser for a folder of markdown.
 
 An HTTP server built with OCaml using the Jane Street stack (Async, Core,
-cohttp-async). It serves one or more folders of markdown files as
-server-rendered HTML: a sidebar lists the folders, directories render as
-listings, and `.md` files render to HTML with
+cohttp-async). It serves one folder of markdown files as server-rendered HTML:
+directories render as listings, and `.md` files render to HTML with
 [cmarkit](https://erratique.ch/software/cmarkit). There is no client-side
 JavaScript — each request returns a complete page.
 
 ## Usage
 
 ```bash
-mdq <folder> [<folder> ...]
+mdq <folder>
 ```
 
-Folders may also be supplied via the `DOCS_PATHS` environment variable
-(colon-separated), which is how the systemd unit configures them.
+The folder may also be supplied via the `DOCS_PATH` environment variable, which
+is how the systemd unit configures it.
 
 ### Routing
 
-- A **single** folder is mounted at the site root (`/`).
-- **Several** folders are each mounted under their basename (`/docs`,
-  `/notes`, …), and `/` lists the folders.
+- The configured folder is mounted at the site root (`/`).
 - A directory containing `index.md` renders that file, mirroring the
   `index.html` heuristic of a static server; otherwise it renders a listing of
   its subfolders and markdown files.
@@ -62,7 +59,7 @@ markdown can be navigated as a small knowledge base:
 - In a **rendered page**, the `type` and `tags` rows in the metadata table are
   links.
 - Clicking any of these opens a **browse page** (`/-/browse?key=<field>&value=<value>`)
-  listing every page across all served folders whose `type` or `tags` contains
+  listing every page in the served folder whose `type` or `tags` contains
   that value. Matching is case-insensitive, and list values (`tags: [a, b]`)
   are matched per element.
 
@@ -79,9 +76,9 @@ markdown can be navigated as a small knowledge base:
 
 - `bin/` — Native OCaml server (Async + cohttp-async). Resolves the request
   path, renders the page or listing, and returns a complete HTML document
-  (layout, sidebar, and inline CSS).
+  (layout and inline CSS).
 - `lib/` — `docs.ml` defines the content types; `docs_fs.ml` resolves URL
-  paths against the configured folders (index heuristic, listings, traversal
+  paths against the configured folder (index heuristic, listings, traversal
   guard) and walks the tree to answer `type`/`tags` queries; `markdown.ml`
   wraps cmarkit; `frontmatter.ml` splits and parses the optional YAML
   frontmatter block, keeping list values as individual items so they can be
@@ -95,7 +92,7 @@ reference it from the page shell in `bin/main.ml`.
 | Variable | Default | Description |
 |-----------|---------|-------------|
 | `PORT` | `8080` | Port to listen on |
-| `DOCS_PATHS` | — | Colon-separated folders to serve (alternative to argv) |
+| `DOCS_PATH` | — | Folder to serve (alternative to argv) |
 
 ## Development
 

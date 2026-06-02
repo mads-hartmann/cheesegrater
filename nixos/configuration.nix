@@ -109,10 +109,7 @@
   services.mdq = {
     enable = true;
     port = 8081;
-    folders = [
-      "/home/mads/cheesegrater/docs"
-      "/home/mads/memory/memory"
-    ];
+    folder = "/home/mads/memory/memory";
   };
 
   # nginx on port 80 routes by hostname:

@@ -15,6 +15,13 @@ let html_response ~status body =
   Server.respond_string ~status ~headers body
 ;;
 
+let exit_with_error message =
+  Out_channel.output_string stderr message;
+  Out_channel.newline stderr;
+  Out_channel.flush stderr;
+  Core_unix.exit_immediately 1
+;;
+
 (* Escape text for safe interpolation into HTML element content and double
    quoted attribute values. The page body produced by cmarkit is already
    sanitized HTML and is emitted verbatim; everything we template ourselves
@@ -60,12 +67,7 @@ let style =
     *::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
     *::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
     body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; line-height: 1.6; }
-    .layout { display: flex; min-height: 100vh; }
-    .sidebar { width: 16rem; flex: 0 0 auto; background: var(--side); border-right: 1px solid var(--border); padding: 1.5rem 1.25rem; }
-    .brand { font-family: monospace; font-weight: 600; font-size: 1.1rem; display: block; margin-bottom: 1rem; color: var(--fg); text-decoration: none; }
-    .nav a { display: block; padding: 4px 0; color: #3f3f46; text-decoration: none; }
-    .nav a:hover { color: var(--accent); }
-    .main { flex: 1 1 auto; padding: 2rem 2.5rem; max-width: 52rem; }
+    .main { padding: 2rem 2.5rem; max-width: 52rem; }
     .muted { color: var(--muted); }
     .listing { list-style: none; padding: 0; }
     .listing li { padding: 4px 0; }
@@ -90,22 +92,7 @@ let style =
   |}
 ;;
 
-(* Sidebar navigation listing the configured folders. *)
-let render_sidebar (roots : Docs.root list) =
-  let links =
-    List.map roots ~f:(fun { Docs.name; url_base; fs_path = _ } ->
-      sprintf {|<a href="%s">%s</a>|} (escape url_base) (escape name))
-    |> String.concat ~sep:"\n"
-  in
-  sprintf
-    {|<nav class="sidebar">
-      <a class="brand" href="/">mdq</a>
-      <div class="nav">%s</div>
-    </nav>|}
-    links
-;;
-
-let page_shell ~title ~roots ~main =
+let page_shell ~title ~main =
   sprintf
     {|<!DOCTYPE html>
 <html lang="en">
@@ -116,15 +103,11 @@ let page_shell ~title ~roots ~main =
   <style>%s</style>
 </head>
 <body>
-  <div class="layout">
-    %s
-    <main class="main">%s</main>
-  </div>
+  <main class="main">%s</main>
 </body>
 </html>|}
     (escape title)
     style
-    (render_sidebar roots)
     main
 ;;
 
@@ -194,7 +177,6 @@ let render_listing ~title entries =
 ;;
 
 let handle_content (docs : Docs.t) path =
-  let roots = docs.roots () in
   let%bind content = docs.resolve path in
   match content with
   | Docs.Page { title; frontmatter; html } ->
@@ -202,12 +184,12 @@ let handle_content (docs : Docs.t) path =
        verbatim rather than prepending another heading. Any frontmatter is
        shown as a small metadata block above it. *)
     let main = render_frontmatter frontmatter ^ html in
-    html_response ~status:`OK (page_shell ~title ~roots ~main)
+    html_response ~status:`OK (page_shell ~title ~main)
   | Docs.Listing { title; entries } ->
-    html_response ~status:`OK (page_shell ~title ~roots ~main:(render_listing ~title entries))
+    html_response ~status:`OK (page_shell ~title ~main:(render_listing ~title entries))
   | Docs.Not_found ->
     let main = {|<h1>Not found</h1><p class="muted">No such page.</p>|} in
-    html_response ~status:`Not_found (page_shell ~title:"Not found" ~roots ~main)
+    html_response ~status:`Not_found (page_shell ~title:"Not found" ~main)
 ;;
 
 (* Browse pages: list every document whose [tags] or [type] frontmatter
@@ -215,7 +197,6 @@ let handle_content (docs : Docs.t) path =
    (e.g. [/-/browse?key=tags&value=intro]). An unknown [key] or a missing
    value yields an empty listing rather than an error. *)
 let handle_browse (docs : Docs.t) uri =
-  let roots = docs.roots () in
   let param name = Uri.get_query_param uri name in
   match param "key", param "value" with
   | Some key, Some value when not (String.is_empty value) ->
@@ -230,15 +211,15 @@ let handle_browse (docs : Docs.t) uri =
              (escape title)
          | _ -> render_listing ~title entries
        in
-       html_response ~status:`OK (page_shell ~title ~roots ~main)
+       html_response ~status:`OK (page_shell ~title ~main)
      | _ ->
        let main = {|<h1>Not found</h1><p class="muted">No such page.</p>|} in
-       html_response ~status:`Not_found (page_shell ~title:"Not found" ~roots ~main))
+       html_response ~status:`Not_found (page_shell ~title:"Not found" ~main))
   | _ ->
     let main =
       {|<h1>Browse</h1><p class="muted">Provide a <code>key</code> (tags or type) and a <code>value</code>.</p>|}
     in
-    html_response ~status:`Bad_request (page_shell ~title:"Browse" ~roots ~main)
+    html_response ~status:`Bad_request (page_shell ~title:"Browse" ~main)
 ;;
 
 let handler docs ~body:_ _sock req =
@@ -257,25 +238,45 @@ let () =
   let port =
     Sys.getenv "PORT" |> Option.map ~f:Int.of_string |> Option.value ~default:8080
   in
-  (* Folders to serve are passed as positional arguments. Fall back to the
-     DOCS_PATHS env var (colon-separated) so the systemd unit and the dev
-     automation can configure them without an argv wrapper. *)
-  let paths =
-    match List.tl (Array.to_list (Sys.get_argv ())) with
-    | Some (_ :: _ as args) -> args
-    | _ ->
-      (match Sys.getenv "DOCS_PATHS" with
-       | Some s -> String.split s ~on:':' |> List.filter ~f:(Fn.non String.is_empty)
-       | None -> [])
+  (* The one folder to serve is passed as the sole positional argument. Fall
+     back to DOCS_PATH so the systemd unit can configure it without an argv
+     wrapper. DOCS_PATHS is accepted only as a legacy single-value spelling. *)
+  let legacy_docs_path s =
+    match String.split s ~on:':' |> List.filter ~f:(Fn.non String.is_empty) with
+    | [ path ] -> Ok path
+    | [] ->
+      Error "mdq: no folder given. Pass one folder as an argument or via DOCS_PATH."
+    | paths ->
+      Error
+        (sprintf
+           "mdq: expected exactly one folder, but DOCS_PATHS contains %d."
+           (List.length paths))
   in
-  let paths = List.filter paths ~f:(Fn.non String.is_empty) in
-  if List.is_empty paths
-  then (
-    eprintf "mdq: no folders given. Pass folder paths as arguments or via DOCS_PATHS.\n%!";
-    Core_unix.exit_immediately 1);
-  let docs = Docs_fs.create ~paths in
-  List.iter (docs.roots ()) ~f:(fun { Docs.name; url_base; fs_path } ->
-    printf "serving %s at %s (%s)\n%!" name url_base fs_path);
+  let configured_path =
+    match List.tl (Array.to_list (Sys.get_argv ())) with
+    | Some [ path ] when not (String.is_empty path) -> Ok path
+    | Some (_ :: _ as args) ->
+      Error
+        (sprintf
+           "mdq: expected exactly one folder argument, got %d."
+           (List.length args))
+    | _ ->
+      (match Sys.getenv "DOCS_PATH" with
+       | Some path when not (String.is_empty path) -> Ok path
+       | _ ->
+         (match Sys.getenv "DOCS_PATHS" with
+          | Some s -> legacy_docs_path s
+          | None ->
+            Error "mdq: no folder given. Pass one folder as an argument or via DOCS_PATH."))
+  in
+  let path =
+    match configured_path with
+    | Ok path -> path
+    | Error message -> exit_with_error message
+  in
+  let docs = Docs_fs.create ~path in
+  let { Docs.name; fs_path } = docs.root () in
+  printf "serving %s at / (%s)\n%!" name fs_path;
   (* Log per-connection errors instead of raising. A browser aborting a
      request mid-response closes the socket and surfaces as a writer
      exception; with [`Raise] that single broken connection would take down

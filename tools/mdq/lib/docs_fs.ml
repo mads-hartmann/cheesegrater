@@ -3,31 +3,11 @@ open! Async
 
 let index_file = "index.md"
 
-(* Turn the folder paths given on the command line into [Docs.root]s.
-
-   A single folder is mounted at ["/"]. Several folders are mounted under
-   ["/<basename>"] so they live side by side; the top level then lists the
-   folders themselves. Duplicate basenames are disambiguated with a numeric
-   suffix so each mount point stays unique. *)
-let roots_of_paths paths : Docs.root list =
-  let single = List.length paths = 1 in
-  let used = String.Table.create () in
-  let unique_name base =
-    let rec pick candidate n =
-      if Hashtbl.mem used candidate
-      then pick (sprintf "%s-%d" base n) (n + 1)
-      else (
-        Hashtbl.set used ~key:candidate ~data:();
-        candidate)
-    in
-    pick base 1
-  in
-  List.map paths ~f:(fun path ->
-    let fs_path = Filename_unix.realpath path in
-    let base = Filename.basename fs_path in
-    let name = unique_name base in
-    let url_base = if single then "/" else "/" ^ name in
-    { Docs.name; url_base; fs_path })
+(* Turn the configured folder path into the one [Docs.root] mdq serves. *)
+let root_of_path path : Docs.root =
+  let fs_path = Filename_unix.realpath path in
+  let name = Filename.basename fs_path in
+  { Docs.name; fs_path }
 ;;
 
 (* Split a URL path into clean segments, dropping empties and rejecting any
@@ -39,27 +19,11 @@ let segments_of_path path =
   else Some raw
 ;;
 
-(* Match the leading segment(s) against a root, returning the root and the
-   segments relative to it. A single root (mounted at ["/"]) swallows every
-   path; multiple roots are selected by their first segment. *)
-let select_root (roots : Docs.root list) segments =
-  match roots with
-  | [ single ] -> Some (single, segments)
-  | _ ->
-    (match segments with
-     | [] -> None
-     | prefix :: rest ->
-       List.find_map roots ~f:(fun root ->
-         if String.( = ) root.Docs.url_base ("/" ^ prefix) then Some (root, rest) else None))
-;;
-
-(* Join a URL base with extra segments into a normalized URL path. *)
-let join_url base segments =
+(* Join URL segments into a normalized absolute URL path. *)
+let join_url segments =
   match segments with
-  | [] -> base
-  | _ ->
-    let suffix = String.concat ~sep:"/" segments in
-    if String.( = ) base "/" then "/" ^ suffix else base ^ "/" ^ suffix
+  | [] -> "/"
+  | _ -> "/" ^ String.concat ~sep:"/" segments
 ;;
 
 let strip_md name = String.chop_suffix name ~suffix:".md" |> Option.value ~default:name
@@ -89,8 +53,7 @@ let render_page ~fallback fs_file =
 
 (* List a directory: subdirectories first, then markdown files (excluding the
    index, which is served as the directory itself), both sorted by name. *)
-let render_listing ~(root : Docs.root) ~rel_segments ~title fs_dir =
-  let base_url = join_url root.Docs.url_base rel_segments in
+let render_listing ~rel_segments ~title fs_dir =
   let%bind names = Sys.ls_dir fs_dir in
   let names = List.sort names ~compare:String.compare in
   let%map entries =
@@ -101,7 +64,7 @@ let render_listing ~(root : Docs.root) ~rel_segments ~title fs_dir =
         return
           (Some
              { Docs.name
-             ; path = join_url base_url [ name ]
+             ; path = join_url (rel_segments @ [ name ])
              ; kind = Docs.Dir
              ; type_ = []
              ; tags = []
@@ -114,7 +77,7 @@ let render_listing ~(root : Docs.root) ~rel_segments ~title fs_dir =
           let%map type_, tags = read_meta child in
           Some
             { Docs.name = stem
-            ; path = join_url base_url [ stem ]
+            ; path = join_url (rel_segments @ [ stem ])
             ; kind = Docs.Page
             ; type_
             ; tags
@@ -141,7 +104,7 @@ let resolve_in_root ~(root : Docs.root) ~rel_segments =
        render_page ~fallback index
      | `No | `Unknown ->
        let title = if List.is_empty rel_segments then root.Docs.name else List.last_exn rel_segments in
-       render_listing ~root ~rel_segments ~title fs_target)
+       render_listing ~rel_segments ~title fs_target)
   | `No | `Unknown ->
     (* Accept both the clean URL [foo] and an explicit [foo.md]. The latter is
        what relative links inside a rendered document point at, so honoring it
@@ -152,21 +115,6 @@ let resolve_in_root ~(root : Docs.root) ~rel_segments =
        let fallback = List.last rel_segments |> Option.value ~default:root.Docs.name in
        render_page ~fallback md_file
      | `No | `Unknown -> return Docs.Not_found)
-;;
-
-(* Top-level listing of the configured folders, shown when more than one folder
-   is served and the request is for ["/"]. *)
-let roots_listing (roots : Docs.root list) =
-  let entries =
-    List.map roots ~f:(fun root ->
-      { Docs.name = root.Docs.name
-      ; path = root.Docs.url_base
-      ; kind = Docs.Dir
-      ; type_ = []
-      ; tags = []
-      })
-  in
-  Docs.Listing { title = "docs"; entries }
 ;;
 
 (* Walk a root's tree and yield an [entry] for every markdown page (index
@@ -203,7 +151,7 @@ let walk_pages (root : Docs.root) =
                 | None -> root.Docs.name
               in
               [ { Docs.name = display
-                ; path = join_url root.Docs.url_base page_segments
+                ; path = join_url page_segments
                 ; kind = Docs.Page
                 ; type_
                 ; tags
@@ -215,14 +163,13 @@ let walk_pages (root : Docs.root) =
   go ~fs_dir:root.Docs.fs_path ~rel_segments:[]
 ;;
 
-(* Collect every page across all roots whose frontmatter field [key] contains
+(* Collect every page in the root whose frontmatter field [key] contains
    [value] (case-insensitively), and present them as a listing. *)
-let query_pages (roots : Docs.root list) ~key ~value =
+let query_pages (root : Docs.root) ~key ~value =
   let wanted = String.lowercase (String.strip value) in
-  let%map per_root = Deferred.List.map roots ~how:`Sequential ~f:walk_pages in
+  let%map entries = walk_pages root in
   let entries =
-    List.concat per_root
-    |> List.filter ~f:(fun (entry : Docs.entry) ->
+    List.filter entries ~f:(fun (entry : Docs.entry) ->
       let field =
         match key with
         | "tags" -> entry.Docs.tags
@@ -236,19 +183,13 @@ let query_pages (roots : Docs.root list) ~key ~value =
   Docs.Listing { title; entries }
 ;;
 
-let create ~paths : Docs.t =
-  let roots = roots_of_paths paths in
+let create ~path : Docs.t =
+  let root = root_of_path path in
   let resolve url_path =
     match segments_of_path url_path with
     | None -> return Docs.Not_found
-    | Some segments ->
-      (match select_root roots segments with
-       | None ->
-         (* No root matched. With multiple roots an empty path lists them;
-            anything else is a miss. *)
-         if List.is_empty segments then return (roots_listing roots) else return Docs.Not_found
-       | Some (root, rel_segments) -> resolve_in_root ~root ~rel_segments)
+    | Some segments -> resolve_in_root ~root ~rel_segments:segments
   in
-  let query ~key ~value = query_pages roots ~key ~value in
-  { Docs.roots = (fun () -> roots); resolve; query }
+  let query ~key ~value = query_pages root ~key ~value in
+  { Docs.root = (fun () -> root); resolve; query }
 ;;

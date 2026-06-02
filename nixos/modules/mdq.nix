@@ -23,15 +23,11 @@ in
       description = "Port to listen on.";
     };
 
-    folders = lib.mkOption {
-      type = lib.types.listOf lib.types.path;
-      default = [ ];
-      example = [
-        "/home/mads/cheesegrater/docs"
-      ];
+    folder = lib.mkOption {
+      type = lib.types.path;
+      example = "/home/mads/memory/memory";
       description = ''
-        Folders of markdown files to serve. A single folder is mounted at the
-        site root; several folders are each mounted under their basename.
+        Folder of markdown files to serve at the site root.
       '';
     };
   };
@@ -44,9 +40,7 @@ in
 
       environment = {
         PORT = toString cfg.port;
-        # Folders are passed colon-separated; the binary also accepts them as
-        # positional arguments.
-        DOCS_PATHS = lib.concatStringsSep ":" (map toString cfg.folders);
+        DOCS_PATH = toString cfg.folder;
       };
 
       serviceConfig = {
@@ -56,28 +50,28 @@ in
 
         DynamicUser = true;
 
-        # Hardening. mdq only reads the configured folders, so the sandbox can
+        # Hardening. mdq only reads the configured folder, so the sandbox can
         # be tight: no privilege escalation, a read-only view of the system,
-        # and a private tmp. The served folders are re-exposed read-only below.
+        # and a private tmp. The served folder is re-exposed read-only below.
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         PrivateTmp = true;
 
         # The docs live under /home, which we want hidden except for the served
-        # folders. ProtectHome must be "tmpfs" rather than true here: with
+        # folder. ProtectHome must be "tmpfs" rather than true here: with
         # "true", systemd mounts an empty, mode-000 directory over /home that
         # even the bind mounts below cannot be traversed through, so resolving
         # a served folder fails (realpath: Permission denied). "tmpfs" instead
         # mounts a fresh root-owned 0755 tmpfs over /home and creates the bind
         # mountpoints inside it as root (0755), so the service user can
         # traverse /home and /home/<user> regardless of their real 0700 mode;
-        # only the folders' own permissions then apply.
+        # only the folder's own permissions then apply.
         ProtectHome = "tmpfs";
 
-        # Read-only bind mounts re-exposing just the served folders into the
+        # Read-only bind mount re-exposing just the served folder into the
         # sandbox so the server can read them while the rest of /home stays
         # hidden.
-        BindReadOnlyPaths = map toString cfg.folders;
+        BindReadOnlyPaths = [ (toString cfg.folder) ];
       };
     };
 
