@@ -63,26 +63,48 @@ markdown can be navigated as a small knowledge base:
   that value. Matching is case-insensitive, and list values (`tags: [a, b]`)
   are matched per element.
 
+### Searching
+
+Every page includes a search form. Plain text searches across document titles,
+paths, and markdown body text:
+
+```text
+upgrade
+```
+
+Prefix a query with `title:` to search titles only:
+
+```text
+title:installation
+```
+
+Search results render as the same one-column document list used for directory
+and metadata browse pages: title, path, metadata chips, and a short excerpt.
+The search index is built lazily in memory on first use so repeated searches are
+fast within a running server process.
+
 ## Endpoints
 
 - `GET /` and any other path — the rendered page or directory listing for that
   URL (a `404` page if nothing resolves)
 - `GET /-/browse?key=<tags|type>&value=<value>` — a listing of every page whose
   `tags` or `type` frontmatter contains `value`
+- `GET /-/search?q=<query>` — a full-text search listing; `title:<query>`
+  searches titles only
 - `GET /health` — returns `200 OK` with `{"status":"ok"}`
 - `GET /version` — returns `200 OK` with `{"version":"<version>"}`
 
 ## Architecture
 
 - `bin/` — Native OCaml server (Async + cohttp-async). Resolves the request
-  path, renders the page or listing, and returns a complete HTML document
-  (layout and inline CSS).
+  path, renders the page or listing, handles search and metadata browse routes,
+  and returns a complete HTML document (layout and inline CSS).
 - `lib/` — `docs.ml` defines the content types; `docs_fs.ml` resolves URL
   paths against the configured folder (index heuristic, listings, traversal
-  guard) and walks the tree to answer `type`/`tags` queries; `markdown.ml`
-  wraps cmarkit; `frontmatter.ml` splits and parses the optional YAML
-  frontmatter block, keeping list values as individual items so they can be
-  queried and linked.
+  guard), walks the tree to answer `type`/`tags` queries, and builds the lazy
+  in-memory search index; `markdown.ml` wraps cmarkit; `frontmatter.ml` splits
+  and parses the optional YAML frontmatter block, keeping list values as
+  individual items so they can be queried and linked.
 
 If client-side behavior is ever needed, add a separate static script and
 reference it from the page shell in `bin/main.ml`.
@@ -103,3 +125,15 @@ devenv shell                   # enter the dev environment
 dune build bin/main.exe        # compile the server
 dune exec bin/main.exe -- ../../docs
 ```
+
+The Ona `mdq` service is configured for heavier local testing. It clones or
+updates [`mads-hartmann/memory`](https://github.com/mads-hartmann/memory) over
+SSH into the local cache and serves the repo's nested `memory/` folder:
+
+```bash
+gitpod automations service start mdq
+```
+
+Set `DOCS_PATH=/path/to/markdown` before starting the service to serve a
+different folder. If the memory repository is not available to your GitHub SSH
+identity, use `DOCS_PATH` to point at another markdown corpus.

@@ -19,20 +19,40 @@ services:
       ready: curl -sf http://localhost:8080/health
   mdq:
     name: mdq
-    description: Runs mdq serving the repo's docs folder for local development.
+    description: Runs mdq with a larger markdown corpus for local development.
     commands:
       start: |
-        cd tools/mdq
         ona environment port open --name mdq --dont-wait 8081
         # Markdown content is read from disk per request, so editing docs only
-        # needs a browser refresh (no rebuild). watchexec handles OCaml CODE
-        # changes: it watches the source dirs and owns the build+run, rebuilding
-        # and restarting the server (-r) on save. Watching source rather than the
-        # built exe avoids the rebuild race where the binary is briefly unlinked.
-        # _build is gitignored, so watchexec never loops on its own output.
-        nix develop .#mdq --command bash -c '
+        # needs a browser refresh (no rebuild). By default this service clones
+        # mads-hartmann/memory into a cache directory and serves the repo's
+        # nested memory/ folder. Set DOCS_PATH to serve a different folder.
+        set -euo pipefail
+        memory_repo_path="${XDG_CACHE_HOME:-$HOME/.cache}/mdq/memory"
+        docs_path="${DOCS_PATH:-$memory_repo_path/memory}"
+        if [ -z "${DOCS_PATH:-}" ]; then
+          memory_repo="git@github.com:mads-hartmann/memory.git"
+          if [ -d "$memory_repo_path/.git" ]; then
+            git -C "$memory_repo_path" remote set-url origin "$memory_repo"
+            git -C "$memory_repo_path" fetch --depth 1 origin main
+            git -C "$memory_repo_path" reset --hard origin/main
+          else
+            mkdir -p "$(dirname "$memory_repo_path")"
+            rm -rf "$memory_repo_path"
+            git clone --depth 1 "$memory_repo" "$memory_repo_path"
+          fi
+        fi
+
+        DOCS_PATH="$docs_path" nix develop .#mdq --command bash -c '
+          set -euo pipefail
+          cd tools/mdq
+          # watchexec handles OCaml CODE changes: it watches the source dirs
+          # and owns the build+run, rebuilding and restarting the server (-r)
+          # on save. Watching source rather than the built exe avoids the
+          # rebuild race where the binary is briefly unlinked. _build is
+          # gitignored, so watchexec never loops on its own output.
           exec watchexec -r -w bin -w lib --debounce 500ms -- \
-            "dune build bin/main.exe && PORT=8081 exec _build/default/bin/main.exe ../../docs"
+            "dune build bin/main.exe && PORT=8081 exec _build/default/bin/main.exe \"$DOCS_PATH\""
         '
       ready: curl -sf http://localhost:8081/health
 
